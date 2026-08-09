@@ -19,6 +19,10 @@ describe('legacy geometry integration', () => {
     expect(browserCore).toBeTruthy();
     expect(browserCore.normalizeAngle(-1)).toBe(359);
     expect(browserCore.legacyStartMetrics).toBeTypeOf('function');
+    expect(browserCore.solveCourse).toBeTypeOf('function');
+    expect(browserCore.groundVelocity).toBeTypeOf('function');
+    expect(browserCore.parseNdbcLatestObservation).toBeTypeOf('function');
+    expect(browserCore.ROUTING_ENGINE_VERSION).toBe('trust-core-1');
   });
 
   it('preserves the legacy signed angle convention', () => {

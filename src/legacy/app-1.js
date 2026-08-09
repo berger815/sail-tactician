@@ -165,19 +165,18 @@ async function fetchOpenMeteo(){
   const la=NAV.lat||33.86,lo=NAV.lon||-78.98;
   const u=`https://api.open-meteo.com/v1/forecast?latitude=${la.toFixed(4)}&longitude=${lo.toFixed(4)}&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=kn&forecast_days=1`;
   const d=await(await fetch(u)).json();
-  if(d.current)setWind(d.current.wind_direction_10m,d.current.wind_speed_10m,'Open-Meteo');
+  if(d.current){
+    const stamp=String(d.current.time||'');
+    const iso=stamp&&!(stamp.endsWith('Z')||/[+-]\d\d:\d\d$/.test(stamp))?stamp+'Z':stamp;
+    setWind(d.current.wind_direction_10m,d.current.wind_speed_10m,'Open-Meteo',Date.parse(iso));
+  }
 }
 async function fetchNDBC(id,name){
   const url=`https://www.ndbc.noaa.gov/data/latest_obs/${id}.txt`;
   try{
     const txt=await(await fetch(url)).text();
-    let wdir=null,wspd=null;
-    txt.split('\n').forEach(l=>{
-      const p=l.trim().split(/\s+/);
-      if(p[0]==='WDIR'&&p[1]!=='MM')wdir=parseFloat(p[1]);
-      if(p[0]==='WSPD'&&p[1]!=='MM')wspd=parseFloat(p[1])*1.94384;
-    });
-    if(wdir!==null&&wspd!==null)setWind(wdir,wspd,name);
+    const obs=TacticianCore.parseNdbcLatestObservation(txt,id);
+    if(obs)setWind(obs.direction,obs.speedKnots,name,obs.observedAt);
     else throw new Error('no data');
   }catch{
     toast(`${name} unavailable, trying Open-Meteo`);
@@ -187,7 +186,7 @@ async function fetchNDBC(id,name){
 // WIND CONVENTION: WIND.twd is always the direction the wind blows FROM (meteorological/nautical standard).
 // All routing math uses this convention: stbd tack hdg = normA(WIND.twd - optAngle).
 // Open-Meteo wind_direction_10m and NOAA WDIR are both FROM-direction — no conversion needed.
-function setWind(twd,tws,src){
+function setWind(twd,tws,src,observedAt){
   // Sanity check — reject bad data
   if(isNaN(twd)||isNaN(tws)||tws<0||tws>60||twd<0||twd>360){
     toast('Bad wind data — ignored');return;
@@ -207,7 +206,7 @@ function setWind(twd,tws,src){
   }else{
     WIND.twd=kfW.update(twd);
   }
-  WIND.tws=tws;WIND.fetchedAt=Date.now();
+  WIND.tws=tws;WIND.fetchedAt=Date.now();WIND.observedAt=Number.isFinite(observedAt)?observedAt:Date.now();WIND.src=src||'Unknown';
   WIND.hist.push({t:Date.now(),twd,tws});if(WIND.hist.length>30)WIND.hist.shift();
   pill('pWND','ok');toast('Wind '+Math.round(twd)+'° @ '+tws.toFixed(1)+'kt ('+src+')');
   dirty=true;saveState();
@@ -1127,7 +1126,7 @@ function startMetrics(){
   });
   if(!metrics)return null;
   const post=startPostInstructionFromTarget(tgt);
-  return {...metrics,post};
+  return {...metrics,post,trust:currentRecommendationTrust()};
 }
 // ── WIND ANALYSIS ─────────────────────────────────────────
 function shiftDeg(){
@@ -1262,7 +1261,7 @@ function startDemo(){
   const twd=parseFloat(G('dTwd').value)||215;
   const tws=parseFloat(G('dTws').value)||12;
   const anim=G('dAnim').value==='1';
-  NAV.lat=lat;NAV.lon=lon;NAV.hdg=hdg;NAV.cog=hdg;NAV.sog=sog;NAV.track=[];
+  NAV.lat=lat;NAV.lon=lon;NAV.hdg=hdg;NAV.cog=hdg;NAV.sog=sog;NAV.track=[];NAV.gpsAcc=3;NAV.gpsAt=Date.now();NAV.headingAt=Date.now();
   kfH.x=hdg;kfS.x=sog;
   setWind(twd,tws,'Demo');
   if(!Object.keys(polarTable).length){G('polarPreset').value='hobie18';loadPolarPreset();commitPolar();}
@@ -1276,6 +1275,7 @@ function startDemo(){
       NAV.lat+=0.0000085+Math.cos(demoT*0.3)*0.000002;
       NAV.lon+=Math.sin(demoT*0.5)*0.000004;
       NAV.sog=kfS.update(sog+Math.sin(demoT)*0.6);
+      NAV.gpsAt=Date.now();NAV.headingAt=Date.now();
       const rt=twd+Math.sin(demoT*0.12)*7;
       WIND.twd=kfW.update(rt);WIND.tws=tws+Math.sin(demoT*0.2)*1.5;
       WIND.hist.push({t:Date.now(),twd:rt,tws:WIND.tws});
@@ -1731,7 +1731,7 @@ function imuRoll(){if(!IMU_CAL.calibrated)return null;return(IMU_CUR.gamma??0)-I
 function imuPitch(){if(!IMU_CAL.calibrated)return null;return(IMU_CUR.beta??0)-IMU_CAL.beta;}
 function onOriA(e){if(e.alpha==null)return;absOri=true;
   IMU_CUR.alpha=e.alpha;IMU_CUR.beta=e.beta;IMU_CUR.gamma=e.gamma;
-  NAV.hdg=kfH.update(smoothHdg((360-e.alpha+360)%360));pill('pHDG','ok');dirty=true;}
+  NAV.hdg=kfH.update(smoothHdg((360-e.alpha+360)%360));NAV.headingAt=Date.now();pill('pHDG','ok');dirty=true;}
 function onOriR(e){
   IMU_CUR.alpha=e.alpha;IMU_CUR.beta=e.beta;IMU_CUR.gamma=e.gamma;
   // iOS Safari exposes the usable compass as webkitCompassHeading on the
@@ -1741,7 +1741,7 @@ function onOriR(e){
   if(e.webkitCompassHeading!=null)r=e.webkitCompassHeading;
   else if(absOri)return;
   else if(e.alpha!=null)r=(360-e.alpha+360)%360;
-  if(r!=null){NAV.hdg=kfH.update(smoothHdg(r));pill('pHDG','ok');dirty=true;}}
+  if(r!=null){NAV.hdg=kfH.update(smoothHdg(r));NAV.headingAt=Date.now();pill('pHDG','ok');dirty=true;}}
 function onGPS(p){
   const t=Date.now(),rawLat=p.coords.latitude,rawLon=p.coords.longitude;
   NAV.gpsAcc=p.coords.accuracy!=null?p.coords.accuracy:null;
@@ -1750,7 +1750,7 @@ function onGPS(p){
   NAV.gpsHeadingRaw=p.coords.heading!=null?p.coords.heading:null;
   const lat=kfLat.update(rawLat),lon=kfLon.update(rawLon);
   if(NAV.pLat!=null){const dt=(t-NAV.pT)/1000;if(dt>0.4){const d=haversine(NAV.pLat,NAV.pLon,lat,lon);if(dt>=2&&dt<60){const rawSog=d/dt*3600*0.539957;if(rawSog<20)NAV.sog=kfS.update(d<3?0:rawSog);}NAV.cog=brng(NAV.pLat,NAV.pLon,lat,lon);if(!NAV.hdg)NAV.hdg=NAV.cog;}}
-  NAV.lat=lat;NAV.lon=lon;NAV.pLat=lat;NAV.pLon=lon;NAV.pT=t;
+  NAV.lat=lat;NAV.lon=lon;NAV.pLat=lat;NAV.pLon=lon;NAV.pT=t;NAV.gpsAt=t;
   NAV.track.push({lat,lon,t});if(NAV.track.length>300)NAV.track.shift();
   pill('pGPS','ok');dirty=true;refreshOptPath();
 }
@@ -1762,7 +1762,7 @@ function routePackage(){
   return {
     app:'TACTICIAN',version:'07 REF CORE',savedAt:new Date().toISOString(),
     course:{pinA:CRS.pinA,pinB:CRS.pinB,finA:CRS.finA,finB:CRS.finB,wpts:CRS.wpts,activeMark:CRS.activeMark,tackDur:CRS.tackDur},
-    wind:{twd:WIND.twd,tws:WIND.tws,fetchedAt:WIND.fetchedAt},
+    wind:{twd:WIND.twd,tws:WIND.tws,fetchedAt:WIND.fetchedAt,observedAt:WIND.observedAt,src:WIND.src},
     polar:{table:polarTable,angles:polarAngles},
     nav:{lat:NAV.lat,lon:NAV.lon,hdg:NAV.hdg,sog:NAV.sog,cog:NAV.cog},
     settings:{windSrcIdx,dynSrcs:srcs,imuCal:IMU_CAL,mode:appMode,plan:{startMode:PLAN.startMode,start:PLAN.start,optStart:PLAN.optStart,startOpt:{segments:Number(G('pStartSegs')&&G('pStartSegs').value)||21,avoidPct:Number(G('pStartAvoid')&&G('pStartAvoid').value)||5},windMode:PLAN.windMode,oscPhase:PLAN.oscPhase,zones:PLAN.zones}}
@@ -1776,7 +1776,7 @@ function applyRoutePackage(p,fromImport=false){
   if(Array.isArray(c.wpts))CRS.wpts=c.wpts;
   if(c.activeMark!=null)CRS.activeMark=c.activeMark;else if(CRS.wpts.length&&CRS.activeMark<0)CRS.activeMark=0;
   if(c.tackDur)CRS.tackDur=c.tackDur;
-  if(p.wind){if(p.wind.twd!=null)WIND.twd=p.wind.twd;if(p.wind.tws!=null)WIND.tws=p.wind.tws;if(p.wind.fetchedAt)WIND.fetchedAt=p.wind.fetchedAt;}
+  if(p.wind){if(p.wind.twd!=null)WIND.twd=p.wind.twd;if(p.wind.tws!=null)WIND.tws=p.wind.tws;if(p.wind.fetchedAt)WIND.fetchedAt=p.wind.fetchedAt;if(p.wind.observedAt)WIND.observedAt=p.wind.observedAt;if(p.wind.src)WIND.src=p.wind.src;}
   if(p.twd!=null)WIND.twd=p.twd;if(p.tws!=null)WIND.tws=p.tws;
   const pol=p.polar||{};if(pol.table){polarTable=pol.table;const angs=Object.keys(pol.table).map(Number).sort((a,b)=>a-b);buildPolarDOM(angs.map(a=>[a,...pol.table[a]]));}
   if(pol.angles)polarAngles=pol.angles;
@@ -2020,6 +2020,10 @@ function rafLoop(){
   requestAnimationFrame(rafLoop);
 }
 function updateSensorPanel(){
+  const now=Date.now();
+  if(NAV.gpsAt&&now-NAV.gpsAt>15000)pill('pGPS','warn');
+  if(NAV.headingAt&&now-NAV.headingAt>10000)pill('pHDG','warn');
+  if((WIND.observedAt||WIND.fetchedAt)&&now-(WIND.observedAt||WIND.fetchedAt)>300000)pill('pWND','warn');
   // Keep sensor panel pills in sync
   ['GPS','HDG','WND'].forEach(k=>{
     const src=G('p'+k),dst=G('sp_'+k);
@@ -2109,6 +2113,17 @@ function updateStartUI(){
     else{pt.textContent=`${ps.tack==='stbd'?'STBD':'PORT'} TACK`;pt.className='cts-tack '+(ps.tack==='stbd'?'stbd':'port');}
     G('ctsSPost').textContent=`after gun · ${ps.spd.toFixed(1)}kt to Mark 1`;
   }else{G('ctsPost').textContent='---°';G('ctsTPost').textContent='--';G('ctsTPost').className='cts-tack none';G('ctsSPost').textContent='set Mark 1 & wind';}
+  if(m&&m.trust){
+    if(m.trust.commandState==='NO RELIABLE SOLUTION'){
+      G('ctsApp').textContent='---°';G('ctsTApp').textContent='NO RELIABLE SOLUTION';G('ctsTApp').className='cts-tack none';
+      G('ctsSApp').textContent=m.trust.reasons[0]||'sensor input unavailable';
+      G('ctsPost').textContent='---°';G('ctsTPost').textContent='NO RELIABLE SOLUTION';G('ctsTPost').className='cts-tack none';
+      G('ctsSPost').textContent=m.trust.reasons[0]||'sensor input unavailable';
+    }else if(m.trust.commandState==='ESTIMATE'){
+      G('ctsSApp').textContent='ESTIMATE · '+G('ctsSApp').textContent;
+      G('ctsSPost').textContent='ESTIMATE · '+G('ctsSPost').textContent;
+    }
+  }
 }
 // ── RACE MODE UI ──────────────────────────────────────────
 function updateRaceUI(){
@@ -2903,17 +2918,17 @@ function renderPlanZones(){
 function planWindAt(lat, lon, timeSec){
   switch(PLAN.windMode){
     case 'fetch':
-      return {twd: WIND.twd||215, tws: WIND.tws||12};
+      return {twd: WIND.twd??215, tws: WIND.tws??12};
     case 'fixed': {
-      const twd=parseFloat(G('pTWD').value)||215;
-      const tws=parseFloat(G('pTWS').value)||12;
+      const twd=trustInputNumber('pTWD',215);
+      const tws=trustInputNumber('pTWS',12);
       return {twd, tws};
     }
     case 'osc': {
-      const mean=parseFloat(G('pOscMean').value)||215;
-      const amp=parseFloat(G('pOscAmp').value)||8;
-      const period=(parseFloat(G('pOscPeriod').value)||8)*60;
-      const tws=parseFloat(G('pOscTWS').value)||12;
+      const mean=trustInputNumber('pOscMean',215);
+      const amp=trustInputNumber('pOscAmp',8);
+      const period=trustInputNumber('pOscPeriod',8)*60;
+      const tws=trustInputNumber('pOscTWS',12);
       let phase0=0;
       if(PLAN.oscPhase==='lift') phase0=-Math.PI/2;
       else if(PLAN.oscPhase==='head') phase0=Math.PI/2;
@@ -2921,10 +2936,10 @@ function planWindAt(lat, lon, timeSec){
       return {twd, tws};
     }
     case 'zones': {
-      if(!PLAN.zones.length) return {twd: WIND.twd||215, tws: WIND.tws||12};
+      if(!PLAN.zones.length) return {twd: WIND.twd??215, tws: WIND.tws??12};
       // Find start midpoint as reference
       const ref = CRS.pinA && CRS.pinB ? midLL(CRS.pinA,CRS.pinB) : {lat:lat,lon:lon};
-      const upwindBrng = WIND.twd||215; // upwind direction
+      const upwindBrng = WIND.twd??215; // upwind direction
       const distNm = haversine(ref.lat,ref.lon,lat,lon)/1852;
       const bearingToPos = brng(ref.lat,ref.lon,lat,lon);
       const relAngle = angDiff(upwindBrng, bearingToPos) * Math.PI/180;
@@ -2944,11 +2959,11 @@ function planWindAt(lat, lon, timeSec){
           blendTws += z.tws*w;
         }
       });
-      if(totalW<0.01) return {twd: WIND.twd||215, tws: WIND.tws||12};
+      if(totalW<0.01) return {twd: WIND.twd??215, tws: WIND.tws??12};
       return {twd: normA(blendTwd/totalW), tws: blendTws/totalW};
     }
     default:
-      return {twd: WIND.twd||215, tws: WIND.tws||12};
+      return {twd: WIND.twd??215, tws: WIND.tws??12};
   }
 }
 
@@ -3914,7 +3929,8 @@ function computeActiveRaceSolution(reason='manual', preferPlanStart=false, force
       windSnapshot:{twd:WIND.twd,tws:WIND.tws},
       replan:true,replanReason:reason||'manual',lastReplanDecision:'created',
       firstCommand:{hdg,side,leg,vmg:Number.isFinite(optPath.meta.avgVmg)?optPath.meta.avgVmg:null},
-      totalEtaSec:(coursePortfolio&&coursePortfolio.recommended&&coursePortfolio.recommended.totalEtaSec)||optPath.meta.courseEta||optPath.meta.eta||null
+      totalEtaSec:(coursePortfolio&&coursePortfolio.recommended&&coursePortfolio.recommended.totalEtaSec)||optPath.meta.courseEta||optPath.meta.eta||null,
+      trust:currentRecommendationTrust()
     };
     return ACTIVE_RACE_SOLUTION;
   },null);
@@ -4055,12 +4071,12 @@ function telemetrySchemaV2(){return telemetrySchemaV3();}
 function planWindSnapshot(){
   // Use the Plan wind controls as the shared wind snapshot for a plan run.
   // Race will see the same WIND values after Analyze so visual routes match.
-  const w = (typeof planWindAt==='function') ? planWindAt(0,0,0) : {twd:WIND.twd||215,tws:WIND.tws||10};
-  return {twd: Number(w.twd)||215, tws: Number(w.tws)||10};
+  const w = (typeof planWindAt==='function') ? planWindAt(0,0,0) : {twd:WIND.twd??215,tws:WIND.tws??10};
+  return {twd: Number.isFinite(Number(w.twd))?Number(w.twd):215, tws: Number.isFinite(Number(w.tws))?Number(w.tws):10};
 }
 function applyPlanWindToGlobal(){
   const w=planWindSnapshot();
-  WIND.twd=w.twd; WIND.tws=w.tws; WIND.fetchedAt=Date.now(); WIND.src='PLAN-'+(PLAN.windMode||'fixed').toUpperCase();
+  WIND.twd=w.twd; WIND.tws=w.tws; WIND.fetchedAt=Date.now(); WIND.observedAt=Date.now(); WIND.src='PLAN-'+(PLAN.windMode||'fixed').toUpperCase();
   return w;
 }
 function planResultFromCoursePortfolio(cp){
@@ -4078,7 +4094,8 @@ function planResultFromCoursePortfolio(cp){
     if(mode==='fetch'||mode==='tack'||mode==='upwind') legType='upwind';
     else if(mode==='run'||mode==='gybe'||mode==='downwind') legType='downwind';
     else legType=classifyLeg(whole);
-    const tws=WIND.tws||10, twd=WIND.twd||215;
+    const tws=sc.wind&&Number.isFinite(sc.wind.speed)?sc.wind.speed:(WIND.tws??10);
+    const twd=sc.wind&&Number.isFinite(sc.wind.direction)?sc.wind.direction:(WIND.twd??215);
     const bsp=pBSP ? pBSP(Math.abs(angDiff(twd,optHdg)),tws) : 0;
     const eta=Number(sc.etaSec)||0;
     total+=eta;
@@ -4105,25 +4122,159 @@ function planResultFromCoursePortfolio(cp){
 function unifiedPlanFullCourse(currSet, currDrift, leeway, tackSec, gybeSec, overrideStart, overrideFinish){
   const start=overrideStart || planStartPoint();
   if(!start||start.lat==null||start.lon==null)return null;
-  const oldActive=CRS.activeMark;
-  const oldTack=CRS.tackDur;
-  const oldOptFinish=PLAN.optFinish;
-  // Plan is always a whole-course solve from the selected start, independent of
-  // whatever mark Race mode is currently executing.
-  CRS.activeMark=0;
-  CRS.tackDur=Number(tackSec)||CRS.tackDur;
-  if(overrideFinish&&overrideFinish.lat!=null) PLAN.optFinish=overrideFinish;
-  try{
-    applyPlanWindToGlobal();
-    const cp=computeCoursePortfolio(start.lat,start.lon);
-    return planResultFromCoursePortfolio(cp);
-  }finally{
-    CRS.activeMark=oldActive;
-    CRS.tackDur=oldTack;
-    PLAN.optFinish=oldOptFinish;
-  }
+  const targets=[];
+  CRS.wpts.forEach((mark,i)=>targets.push({...mark,kind:'mark',idx:i}));
+  const finish=finishTarget(overrideFinish);
+  if(finish&&targets.length)targets.push(finish);
+  if(!targets.length)return null;
+  const windModel=trustCorePlanWindModel();
+  applyPlanWindToGlobal();
+  const cp=trustCoreCoursePortfolio({
+    origin:start,targets,windModel,
+    currentSetDegrees:Number(currSet)||0,
+    currentDriftKnots:Number(currDrift)||0,
+    leewayDegrees:Number(leeway)||0,
+    tackPenaltySeconds:Number(tackSec)||20,
+    gybePenaltySeconds:Number(gybeSec)||12
+  });
+  return planResultFromCoursePortfolio(cp);
 }
 planFullCourse = unifiedPlanFullCourse;
+
+// ── TRUST CORE ADAPTER ────────────────────────────────────────────
+// The UI remains legacy DOM, but all active recommendations now come from one
+// pure, replayable core. The older planners above are retained only as inert
+// rollback/reference code; these late bindings are authoritative.
+function trustInputNumber(id,fallback){
+  const el=G(id),raw=el&&String(el.value).trim();
+  const value=raw===''?NaN:Number(raw);
+  return Number.isFinite(value)?value:fallback;
+}
+function trustCoreSettings(){
+  return {
+    currentSetDegrees:trustInputNumber('pCurrSet',0),
+    currentDriftKnots:Math.max(0,trustInputNumber('pCurrDrift',0)),
+    leewayDegrees:Math.max(0,trustInputNumber('pLeeway',3)),
+    tackPenaltySeconds:Math.max(0,trustInputNumber('pTackSec',20)),
+    gybePenaltySeconds:Math.max(0,trustInputNumber('pGybeSec',12))
+  };
+}
+function currentRecommendationTrust(){
+  const now=Date.now();
+  const gpsAt=NAV.gpsAt||(WIND.src==='Demo'?now:null);
+  const headingAt=NAV.headingAt||(WIND.src==='Demo'?now:null);
+  const windAtMs=WIND.observedAt||WIND.fetchedAt;
+  const result=TacticianCore.recommendationConfidence({
+    gpsAccuracyMeters:WIND.src==='Demo'?(NAV.gpsAcc||3):NAV.gpsAcc,
+    gpsAgeSeconds:gpsAt?(now-gpsAt)/1000:NaN,
+    windAgeSeconds:windAtMs?(now-windAtMs)/1000:NaN,
+    headingAgeSeconds:headingAt?(now-headingAt)/1000:NaN,
+    windSource:WIND.src==='Manual'?'manual':'remote',
+    polarSource:'estimated'
+  });
+  return {...result,commandState:result.level==='good'?'COMMAND':result.level==='estimated'?'ESTIMATE':'NO RELIABLE SOLUTION'};
+}
+function trustCoreLiveWindModel(){
+  return TacticianCore.fixedWindModel({direction:WIND.twd,speed:WIND.tws,source:WIND.src||'live'});
+}
+function trustCoreRaceWindModel(){
+  const gunGone=RACE.started||(typeof raceIsStarted==='function'&&raceIsStarted());
+  return !gunGone&&PLAN.result?trustCorePlanWindModel():trustCoreLiveWindModel();
+}
+function trustCorePlanWindModel(){
+  const mode=PLAN.windMode||'fixed';
+  return TacticianCore.legacyWindToCore({
+    mode,
+    live:{direction:WIND.twd,speed:WIND.tws,source:WIND.src||'fetched'},
+    fixed:{direction:trustInputNumber('pTWD',215),speed:trustInputNumber('pTWS',12)},
+    oscillating:{
+      meanDirection:trustInputNumber('pOscMean',215),
+      speed:trustInputNumber('pOscTWS',12),
+      amplitudeDegrees:trustInputNumber('pOscAmp',8),
+      periodSeconds:trustInputNumber('pOscPeriod',8)*60,
+      phase:PLAN.oscPhase||'mid'
+    },
+    zones:PLAN.zones,
+    pinA:CRS.pinA,pinB:CRS.pinB
+  });
+}
+function trustCoreMode(candidate){
+  if(candidate.type==='tack'||candidate.type==='gybe')return candidate.type;
+  const wind=candidate.wind||{direction:WIND.twd};
+  const twa=Math.abs(angDiff(wind.direction,pathFirstHeading(candidate.path)));
+  return twa<70?'fetch':twa>110?'run':'reach';
+}
+function trustCoreScore(candidate){
+  if(!candidate||!candidate.path||candidate.path.length<2)return null;
+  const mode=trustCoreMode(candidate);
+  const tackCount=candidate.type==='tack'?1:0;
+  const gybeCount=candidate.type==='gybe'?1:0;
+  const path=candidate.path.map(point=>({...point}));
+  const rh=haversine(path[0].lat,path[0].lon,path[path.length-1].lat,path[path.length-1].lon);
+  const avgVmg=rh/(candidate.etaSeconds||1)/0.514444;
+  const score={
+    path,planner:'trust-core',label:candidate.label||mode.toUpperCase(),
+    etaSec:candidate.etaSeconds,rawEtaSec:candidate.etaSeconds,
+    distNm:candidate.distanceMeters/1852,tackCount,gybeCount,
+    maneuverCount:candidate.maneuverCount||0,avgVmg,
+    minBoardNm:(candidate.minBoardMeters||0)/1852,risk:0,confidence:0.9,mode,wind:candidate.wind||null
+  };
+  path.meta={
+    planner:'trust-core',source:'trust-core',engineVersion:TacticianCore.ROUTING_ENGINE_VERSION,
+    eta:score.etaSec,rawEta:score.etaSec,leg:mode,label:score.label,
+    tacks:tackCount,gybes:gybeCount,avgVmg,confidence:score.confidence,mode,
+    bearing:brng(path[0].lat,path[0].lon,path[path.length-1].lat,path[path.length-1].lon),
+    alternatives:[],wind:candidate.wind||null
+  };
+  return score;
+}
+function trustCoreRoutePortfolio(fLat,fLon,toLat,toLon){
+  if(WIND.twd==null||WIND.tws==null||!Object.keys(polarTable).length)return {recommended:null,alternatives:[],all:[],diag:{reason:'missing-input'}};
+  const origin={lat:fLat,lon:fLon},target={lat:toLat,lon:toLon};
+  const settings=trustCoreSettings();
+  const leg=TacticianCore.solveLeg({
+    origin,target,wind:{direction:WIND.twd,speed:WIND.tws,source:WIND.src||'live'},
+    polar:TacticianCore.legacyPolarToCore(polarTable,POLAR_TWS),
+    current:{setDegrees:settings.currentSetDegrees,driftKnots:settings.currentDriftKnots},
+    options:settings
+  });
+  const all=(leg.candidates||[]).map(trustCoreScore).filter(Boolean);
+  const recommended=all[0]||null;
+  const alternatives=all.slice(0,8);
+  if(recommended)recommended.path.meta.alternatives=alternatives.slice(1,5).map(x=>({label:x.label,planner:x.planner,etaSec:x.etaSec,maneuvers:x.maneuverCount,confidence:x.confidence}));
+  return {recommended,alternatives,all,diag:{reason:leg.reason,engineVersion:leg.engineVersion,rawTotal:all.length}};
+}
+function trustCoreCoursePortfolio({origin,targets,windModel,currentSetDegrees,currentDriftKnots,leewayDegrees,tackPenaltySeconds,gybePenaltySeconds}){
+  const result=TacticianCore.solveLegacyCourse({
+    origin,targets,polarTable,windSpeeds:POLAR_TWS,windModel,
+    currentSetDegrees,currentDriftKnots,leewayDegrees,tackPenaltySeconds,gybePenaltySeconds,
+    beamWidth:24
+  });
+  const solution=result&&result.solution;
+  if(!solution)return null;
+  const legs=solution.legs.map((candidate,i)=>{
+    const score=trustCoreScore(candidate);
+    return {label:targets[i].label||String(i+1),score,path:score.path,planner:'trust-core'};
+  });
+  const fullPath=solution.path.map(point=>({...point}));
+  const first=legs[0].score;
+  fullPath.meta={...first.path.meta,planner:'trust-core',course:true,courseEta:solution.totalEtaSeconds,
+    engineVersion:solution.engineVersion,inputSummary:solution.inputSummary,
+    courseLegs:legs.map(leg=>({label:leg.label,etaSec:leg.score.etaSec,maneuvers:leg.score.maneuverCount,planner:'trust-core'}))};
+  const rec={first,legs,path:fullPath,totalEtaSec:solution.totalEtaSeconds,maneuverCount:solution.maneuverCount,
+    confidence:0.9,label:'TRUST CORE '+first.label,alternatives:solution.alternatives};
+  const firstPF={recommended:first,alternatives:[first],all:[first],diag:{reason:result.reason,engineVersion:result.engineVersion}};
+  return {recommended:rec,strategies:[rec],targets,firstPF,engineVersion:result.engineVersion};
+}
+computeRoutePortfolio = trustCoreRoutePortfolio;
+computeCoursePortfolio = function(fLat,fLon){
+  const targets=courseTargets();
+  if(!targets.length)return null;
+  const settings=trustCoreSettings();
+  const cp=trustCoreCoursePortfolio({origin:{lat:fLat,lon:fLon},targets,windModel:trustCoreRaceWindModel(),...settings});
+  if(cp){coursePortfolio=cp;routePortfolio=cp.firstPF;}
+  return cp;
+};
 
 // Make Analyze publish the same wind snapshot and then force Race to rebuild
 // from the same legal/optimized start solution. This is what makes Plan and

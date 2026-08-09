@@ -72,6 +72,13 @@
   window.updateDirectionsPanel=function(){
     const panel=G('modelPanel'),list=G('dirList'),now=G('dirNow'),sum=G('dirSummary'),dirPanel=G('dirPanel');
     if(!panel||!list||!now||!sum)return;
+    const trust=currentRecommendationTrust();
+    if(ACTIVE_RACE_SOLUTION)ACTIVE_RACE_SOLUTION.trust=trust;
+    if(trust.commandState==='NO RELIABLE SOLUTION'){
+      now.textContent='---';sum.textContent='NO RELIABLE SOLUTION';
+      list.innerHTML='<div class="mp-empty">'+(trust.reasons[0]||'Sensor input unavailable')+'</div>';
+      panel.classList.add('vis');return;
+    }
     const segs=routeSegs();
     if(!segs.length){panel.classList.remove('vis');return;}
     if(dirPanel)dirPanel.classList.add('v0850');
@@ -82,7 +89,7 @@
     now.style.color=cur.side==='stbd'?'var(--green)':cur.side==='port'?'var(--red)':'var(--blue)';
     const sol=ACTIVE_RACE_SOLUTION;
     const review=(typeof RACE==='object'&&RACE.reviewSeg!=null);
-    sum.textContent=(review?'REVIEW':'ACTIVE')+' · '+fmtLegNm(cur.dist)+(sol?' · SOL '+sol.id:'');
+    sum.textContent=(trust.commandState==='ESTIMATE'?'ESTIMATE · ':'')+(review?'REVIEW':'ACTIVE')+' · '+fmtLegNm(cur.dist)+(sol?' · SOL '+sol.id:'');
     list.innerHTML='';
     const card=document.createElement('div');
     card.className='race-leg-card';
@@ -115,12 +122,19 @@
   window.updateRaceUI=function(){
     _updateRaceUI_v0850.apply(this,arguments);
     if(appMode!=='race')return;
+    const trust=currentRecommendationTrust();
+    if(ACTIVE_RACE_SOLUTION)ACTIVE_RACE_SOLUTION.trust=trust;
+    const hn=G('heroNum'),hs=G('heroSub');
+    if(trust.commandState==='NO RELIABLE SOLUTION'){
+      if(hn){hn.textContent='---°';hn.className='hero-num none';}
+      if(hs){hs.textContent='NO RELIABLE SOLUTION · '+(trust.reasons[0]||'SENSOR INPUT UNAVAILABLE').toUpperCase();hs.className='hero-sub';}
+      updateDirectionsPanel();return;
+    }
     const segs=routeSegs(); if(!segs.length)return;
     const cur=segs[activeSegIndex()]||segs[0];
-    const hn=G('heroNum'),hs=G('heroSub');
     if(hn){hn.textContent=Math.round(cur.hdg)+'°';hn.className='hero-num '+(cur.side||'none');}
     if(hs){
-      hs.textContent=(cur.side==='reach'?'REACH':(cur.side==='stbd'?'STARBOARD TACK':'PORT TACK'))+' · HOLD '+fmtLegNm(cur.dist)+(cur.to?' · TO '+cur.to:'');
+      hs.textContent=(trust.commandState==='ESTIMATE'?'ESTIMATE · ':'')+(cur.side==='reach'?'REACH':(cur.side==='stbd'?'STARBOARD TACK':'PORT TACK'))+' · HOLD '+fmtLegNm(cur.dist)+(cur.to?' · TO '+cur.to:'');
       hs.className='hero-sub '+(cur.side||'none');
     }
     // CLEANUP: updateModelPanel (set above in the base render chain) is still
