@@ -110,6 +110,19 @@
   <div class="chart-wrap" id="chartWrap">
     <canvas id="cvTiles"></canvas>
     <canvas id="cvMain"></canvas>
+    <div class="map-setup" id="mapSetup" aria-live="polite">
+      <div class="map-setup-copy">
+        <div class="map-setup-title" id="mapSetupTitle">COURSE MAP SETUP</div>
+        <div class="map-setup-hint" id="mapSetupHint">Tap the map to place a point</div>
+      </div>
+      <div class="map-setup-actions" id="mapSetupCourseActions">
+        <button id="mapSetupPinA" onclick="selectMapPlacementTarget('pinA')">PIN A</button>
+        <button id="mapSetupPinB" onclick="selectMapPlacementTarget('pinB')">PIN B</button>
+        <button id="mapSetupMark" onclick="selectMapPlacementTarget('mark')">+ MARK</button>
+      </div>
+      <button class="map-setup-plan" id="mapSetupPlanAction" onclick="selectMapPlacementTarget('planStart')">PLAN START</button>
+      <button class="map-setup-done" id="mapSetupDone" onclick="finishMapPlacement()">BACK</button>
+    </div>
     <button class="map-btn" id="mapBtn" onclick="toggleMap()">MAP</button>
     <button class="dev-btn" id="devBtn" onclick="toggleDevOverlay()">DEV</button>
     <div class="wind-badge">
@@ -348,6 +361,7 @@
     <div class="fg2"><div class="frow"><label>Pin B Lat</label><input type="number" id="cBLat" step="0.0001" placeholder="33.8638" value="33.8393"></div><div class="frow"><label>Pin B Lon</label><input type="number" id="cBLon" step="0.0001" placeholder="-78.9798" value="-78.6054"></div></div>
     <div class="frow"><label>Tack Duration (sec)</label><input type="number" id="cTackDur" value="20" min="5" max="60"></div>
     <div class="mbtns">
+      <button class="mbtn pri map-place-btn" onclick="beginCourseMapSetup('pinA','line')">Tap Pins on Map</button>
       <button class="mbtn sec" onclick="gpsToPin('A')">GPS&#8594;A</button>
       <button class="mbtn sec" onclick="gpsToPin('B')">GPS&#8594;B</button>
       <button class="mbtn can" onclick="clearLine()">Clear</button>
@@ -357,6 +371,7 @@
     <div id="wptList" class="wpt-list"></div>
     <div class="fg3"><div class="frow"><label>Label</label><input type="text" id="wLbl" placeholder="1" maxlength="4"></div><div class="frow"><label>Lat</label><input type="number" id="wLat" step="0.0001"></div><div class="frow"><label>Lon</label><input type="number" id="wLon" step="0.0001"></div></div>
     <div class="mbtns">
+      <button class="mbtn pri map-place-btn" onclick="beginCourseMapSetup('mark','marks')">Tap Map &#8594; Add Marks</button>
       <button class="mbtn pri" onclick="addWpt()">Add Mark</button>
       <button class="mbtn sec" onclick="gpsToWpt()">GPS&#8594;Mark</button>
       <button class="mbtn can" onclick="clearWpts()">Clear All</button>

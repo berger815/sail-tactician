@@ -1884,6 +1884,57 @@ cvM.addEventListener('touchend',e=>{if(e.touches.length<2)VIEW.pd=null;if(e.touc
 // The prior patch only listened to touchend and refused taps when getBounds()
 // had no GPS/course seed, so a fresh load often had no usable tap target.
 let _lastTouchMapTap=0;
+let mapPlacement=null;
+
+function mapPlacementLabel(target){
+  return target==='pinA'?'Pin A':target==='pinB'?'Pin B':target==='mark'?'next RC mark':'plan start';
+}
+function updateMapPlacementUI(){
+  const bar=G('mapSetup');if(!bar)return;
+  bar.classList.toggle('open',!!mapPlacement);
+  if(!mapPlacement)return;
+  const isPlan=mapPlacement.context==='plan';
+  G('mapSetupTitle').textContent=isPlan?'PLAN START · MAP':'COURSE MAP SETUP';
+  G('mapSetupHint').textContent=mapPlacement.target==='mark'
+    ?`Tap to add Mark ${CRS.wpts.length+1}. Keep tapping for more.`
+    :`Tap the map to place ${mapPlacementLabel(mapPlacement.target)}.`;
+  G('mapSetupCourseActions').style.display=isPlan?'none':'flex';
+  G('mapSetupPlanAction').style.display=isPlan?'block':'none';
+  ['pinA','pinB','mark'].forEach(target=>G('mapSetup'+(target==='pinA'?'PinA':target==='pinB'?'PinB':'Mark')).classList.toggle('on',mapPlacement.target===target));
+  G('mapSetupPlanAction').classList.toggle('on',mapPlacement.target==='planStart');
+  G('mapSetupDone').textContent=isPlan?'BACK TO PREP':'BACK TO COURSE';
+}
+function beginMapPlacement(target,context,returnTab){
+  const previousMode=appMode;
+  mapPlacement={target,context,returnTab:returnTab||'line',previousMode};
+  closeModal('mCourse');
+  setMode('race');
+  VIEW.locked=false;VIEW.scale=1;VIEW.ox=0;VIEW.oy=0;
+  _lastBoundsKey='';
+  updateMapPlacementUI();dirty=true;
+  toast(`Tap map to place ${mapPlacementLabel(target)}`);
+}
+function beginCourseMapSetup(target,returnTab){
+  beginMapPlacement(target,'course',returnTab);
+}
+function selectMapPlacementTarget(target){
+  if(!mapPlacement)return;
+  mapPlacement.target=target;
+  updateMapPlacementUI();
+  toast(`Tap map to place ${mapPlacementLabel(target)}`);
+}
+function finishMapPlacement(){
+  if(!mapPlacement)return;
+  const done=mapPlacement;
+  mapPlacement=null;
+  if(done.context==='plan')planStartTapArmed=false;
+  updateMapPlacementUI();
+  setMode(done.previousMode||'start');
+  if(done.context==='course'){
+    renderWptList();openModal('mCourse');mTab('mCourse',done.returnTab||'line');
+  }else setPlanStartMode(PLAN.start?'custom':PLAN.startMode);
+  dirty=true;
+}
 function handleMapTapClient(clientX,clientY){
   if(suppressTap||VIEW.tapMoved)return;
   const rect=cvM.getBoundingClientRect();
@@ -1891,6 +1942,10 @@ function handleMapTapClient(clientX,clientY){
   if(tx<0||ty<0||tx>rect.width||ty>rect.height)return;
   const b=getBounds(true);if(!b){toast('Map not ready');return;}
   const W=cvM.clientWidth,H=cvM.clientHeight;
+  const ll=unproj(tx,ty,b,W,H);
+  // Explicit placement mode wins over hit-testing so an existing point can be
+  // repositioned with one deliberate tap instead of opening the edit sheet.
+  if(mapPlacement){mapTapAdd(ll.lat,ll.lon);return;}
   // Check all interactive points first; tapping an existing object edits it.
   const hits=[];
   function chk(lat,lon,type,idx){
@@ -1905,7 +1960,6 @@ function handleMapTapClient(clientX,clientY){
   if(CRS.finB&&CRS.finB!==CRS.pinB)chk(CRS.finB.lat,CRS.finB.lon,'finB');
   CRS.wpts.forEach((w,i)=>chk(w.lat,w.lon,'wpt',i));
   if(hits.length){hits.sort((a,b)=>a.dist-b.dist);const h=hits[0];openEdit(h.type,h.idx);return;}
-  const ll=unproj(tx,ty,b,W,H);
   mapTapAdd(ll.lat,ll.lon);
 }
 cvM.addEventListener('touchend',e=>{
@@ -1987,6 +2041,26 @@ function unproj(x,y,b,W,H){
 }
 function mapTapAdd(lat,lon){
   const pt={lat,lon};
+  if(mapPlacement){
+    const target=mapPlacement.target;
+    if(target==='planStart'){
+      PLAN.start={lat,lon,label:'Custom'};PLAN.startMode='custom';planStartTapArmed=false;
+      const a=G('pStartLat'),b=G('pStartLon');if(a)a.value=lat.toFixed(6);if(b)b.value=lon.toFixed(6);
+      toast('Plan start set from map');saveState();dirty=true;refreshOptPath();finishMapPlacement();return;
+    }
+    if(target==='pinA'){
+      CRS.pinA=pt;G('cALat').value=lat.toFixed(6);G('cALon').value=lon.toFixed(6);
+      mapPlacement.target='pinB';toast('Pin A set · tap Pin B');
+    }else if(target==='pinB'){
+      CRS.pinB=pt;G('cBLat').value=lat.toFixed(6);G('cBLon').value=lon.toFixed(6);
+      toast('Pin B set');saveState();dirty=true;refreshOptPath();finishMapPlacement();return;
+    }else{
+      const label=String(CRS.wpts.length+1);
+      CRS.wpts.push({label,lat,lon,rounding:'port'});if(CRS.activeMark<0)CRS.activeMark=0;
+      renderWptList();toast('Mark '+label+' added · tap again or Back to Course');
+    }
+    updateMapPlacementUI();saveState();dirty=true;refreshOptPath();return;
+  }
   if(planStartTapArmed){
     PLAN.start={lat,lon,label:'Custom'};
     PLAN.startMode='custom';
@@ -2849,8 +2923,7 @@ function setPlanStartMode(m){
 function armPlanStartTap(){
   planStartTapArmed=true;
   setPlanStartMode('custom');
-  toast('Tap map to set plan start');
-  dirty=true;
+  beginMapPlacement('planStart','plan');
 }
 function gpsToPlanStart(){
   if(NAV.lat==null||NAV.lon==null){toast('No GPS position');return;}
@@ -3568,7 +3641,7 @@ function runPlanAnalysis(){
 
   // Validate course
   if(!CRS.wpts.length){
-    showPlanMsg('Set course marks first (Course modal)', 'err');
+    showPlanMsg('Add an RC mark first: Course → RC Marks → Tap Map → Add Marks', 'err');
     return;
   }
   const targets=courseTargets();
