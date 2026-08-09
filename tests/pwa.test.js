@@ -18,5 +18,8 @@ describe('installable offline app',()=>{
       expect(worker).toContain(`'${asset}'`);
     }
     expect(worker).toContain("event.request.mode==='navigate'");
+    expect(worker).toContain("tactician-shell-trust-core-1");
+    expect(worker).toContain('cache.put(event.request,copy)');
+    expect(worker.indexOf('fetch(event.request)')).toBeLessThan(worker.indexOf('caches.match(event.request)'));
   });
 });

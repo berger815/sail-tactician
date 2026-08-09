@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const app1 = readFileSync(new URL('../src/legacy/app-1.js', import.meta.url), 'utf8');
+const app2 = readFileSync(new URL('../src/legacy/app-2.js', import.meta.url), 'utf8');
 
 describe('application shell', () => {
   it('loads extracted assets', () => {
@@ -26,5 +28,13 @@ describe('application shell', () => {
     expect(html).toContain('id="modeStart"');
     expect(html).toContain('id="modePlan"');
     expect(html).toContain('id="modeRace"');
+  });
+
+  it('routes Plan and Race through the trust core with visible suppression states', () => {
+    expect(app1).toContain('computeRoutePortfolio = trustCoreRoutePortfolio');
+    expect(app1).toContain('TacticianCore.solveLegacyCourse');
+    expect(app1).toContain("commandState:result.level==='good'?'COMMAND':result.level==='estimated'?'ESTIMATE':'NO RELIABLE SOLUTION'");
+    expect(app2).toContain("trust.commandState==='NO RELIABLE SOLUTION'");
+    expect(app2).toContain("trust.commandState==='ESTIMATE'");
   });
 });

@@ -17,4 +17,16 @@ describe('start line', () => {
     expect(ttl).toBeCloseTo(10, 3);
     expect(startTiming({ secondsRemaining: 18, timeToLineSeconds: ttl })).toMatchObject({ status: 'early', instruction: 'BURN 8s' });
   });
+  it('is invariant when the start-line pins are reversed', () => {
+    const input = {
+      pinA: { lat: 33.84, lon: -78.61 },
+      pinB: { lat: 33.84, lon: -78.60 },
+      trueWindDirection: 181,
+    };
+    const forward = analyzeLine(input);
+    const reversed = analyzeLine({ pinA: input.pinB, pinB: input.pinA, trueWindDirection: input.trueWindDirection });
+    expect(reversed.squareErrorDegrees).toBeCloseTo(forward.squareErrorDegrees, 8);
+    expect(reversed.biasMeters).toBeCloseTo(forward.biasMeters, 8);
+    expect(reversed.favoredEnd).toBe(forward.favoredEnd === 'A' ? 'B' : 'A');
+  });
 });

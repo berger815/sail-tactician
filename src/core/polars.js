@@ -24,6 +24,7 @@ function interpolateRow(row, twa) {
  */
 export function polarSpeed(polar, trueWindSpeed, trueWindAngle) {
   if (!polar || !Number.isFinite(trueWindSpeed) || !Number.isFinite(trueWindAngle)) return null;
+  if (trueWindSpeed <= 0) return 0;
   const speeds = sortedNumericKeys(polar);
   if (!speeds.length) return null;
   const twa = Math.max(0, Math.min(180, Math.abs(trueWindAngle)));

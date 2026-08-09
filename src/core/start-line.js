@@ -1,11 +1,13 @@
 import { angleDifference } from './angles.js';
-import { bearingDegrees, distanceMeters, KNOTS_TO_METERS_PER_SECOND, localMeters, midpoint } from './geo.js';
+import { distanceMeters, KNOTS_TO_METERS_PER_SECOND, localMeters, midpoint } from './geo.js';
 
 export function analyzeLine({ pinA, pinB, trueWindDirection }) {
   const lengthMeters = distanceMeters(pinA, pinB);
   if (!Number.isFinite(lengthMeters) || lengthMeters < 2 || !Number.isFinite(trueWindDirection)) return null;
-  const lineBearing = bearingDegrees(pinA, pinB);
   const line = localMeters(pinA, pinB);
+  // Use the same local vector for bearing and bias. Unlike a great-circle
+  // initial bearing, this race-course chord reverses by exactly 180 degrees.
+  const lineBearing = ((Math.atan2(line.east, line.north) * 180 / Math.PI) + 360) % 360;
   const radians = trueWindDirection * Math.PI / 180;
   const upwind = { east: Math.sin(radians), north: Math.cos(radians) };
   const projectionB = line.east * upwind.east + line.north * upwind.north;
@@ -13,7 +15,10 @@ export function analyzeLine({ pinA, pinB, trueWindDirection }) {
   return {
     lengthMeters,
     lineBearing,
-    squareErrorDegrees: Math.abs(angleDifference(lineBearing + 90, trueWindDirection)),
+    squareErrorDegrees: Math.min(
+      Math.abs(angleDifference(lineBearing + 90, trueWindDirection)),
+      Math.abs(angleDifference(lineBearing - 90, trueWindDirection)),
+    ),
     favoredEnd: biasMeters < 0.01 ? 'even' : projectionB > 0 ? 'B' : 'A',
     biasMeters,
     midpoint: midpoint(pinA, pinB),

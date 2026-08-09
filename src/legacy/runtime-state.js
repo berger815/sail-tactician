@@ -2,9 +2,9 @@
 
 // Authoritative live runtime state. This classic script loads before the
 // legacy application so existing call sites retain their bindings unchanged.
-const NAV={lat:null,lon:null,hdg:null,sog:0,cog:null,gpsAcc:null,gpsAlt:null,gpsSpeedRaw:null,gpsHeadingRaw:null,
+const NAV={lat:null,lon:null,hdg:null,sog:0,cog:null,gpsAcc:null,gpsAlt:null,gpsSpeedRaw:null,gpsHeadingRaw:null,gpsAt:null,headingAt:null,
            pLat:null,pLon:null,pT:null,track:[]};
-const WIND={twd:null,tws:null,hist:[],fetchedAt:null};
+const WIND={twd:null,tws:null,hist:[],fetchedAt:null,observedAt:null,src:null};
 const CRS={pinA:null,pinB:null,finA:null,finB:null,
            wpts:[],activeMark:-1,tackDur:20};
 const RACE={on:false,epoch:null,started:false};
