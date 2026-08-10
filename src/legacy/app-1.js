@@ -1209,7 +1209,8 @@ function applyCourseState(c){
 }
 function setCourseField(id,value,digits=6){
   const el=G(id);if(!el)return;
-  el.value=Number.isFinite(Number(value))?Number(value).toFixed(digits):'';
+  const n=(value===null||value===undefined||value===false||value==='')?null:Number(value);
+  el.value=Number.isFinite(n)?n.toFixed(digits):'';
 }
 function syncCourseFormFromState(){
   setCourseField('cALat',CRS.pinA&&CRS.pinA.lat);setCourseField('cALon',CRS.pinA&&CRS.pinA.lon);

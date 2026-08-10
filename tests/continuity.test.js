@@ -11,6 +11,7 @@ describe('course setup continuity',()=>{
     expect(app).toContain('COURSE_EDIT={snapshot:cloneCourseState()');
     expect(app).toContain('applyCourseState(session.snapshot)');
     expect(app).toContain("if(bg.id==='mCourse')cancelCourseEdit()");
+    expect(app).toContain("value===null||value===undefined||value===false||value===''");
   });
 
   it('does no solver or persistence work for each placement tap',()=>{
