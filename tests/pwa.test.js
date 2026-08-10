@@ -18,8 +18,8 @@ describe('installable offline app',()=>{
       expect(worker).toContain(`'${asset}'`);
     }
     expect(worker).toContain("event.request.mode==='navigate'");
-    expect(worker).toContain("tactician-shell-map-placement-1");
-    expect(worker).toContain("./src/legacy/app-1.js?v=map-placement-1");
+    expect(worker).toContain("tactician-shell-continuity-1");
+    expect(worker).toContain("./src/legacy/app-1.js?v=continuity-1");
     expect(worker).toContain('cache.put(event.request,copy)');
     expect(worker.indexOf('fetch(event.request)')).toBeLessThan(worker.indexOf('caches.match(event.request)'));
   });

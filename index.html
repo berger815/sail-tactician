@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/tactician.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/tactician.svg">
-  <link rel="stylesheet" href="./src/styles/legacy.css?v=map-placement-1">
+  <link rel="stylesheet" href="./src/styles/legacy.css?v=continuity-1">
 </head>
 <body>
 <div class="app">
@@ -121,7 +121,7 @@
         <button id="mapSetupMark" onclick="selectMapPlacementTarget('mark')">+ MARK</button>
       </div>
       <button class="map-setup-plan" id="mapSetupPlanAction" onclick="selectMapPlacementTarget('planStart')">PLAN START</button>
-      <button class="map-setup-done" id="mapSetupDone" onclick="finishMapPlacement()">BACK</button>
+      <button class="map-setup-done" id="mapSetupDone" onclick="leaveMapPlacement()">BACK</button>
     </div>
     <button class="map-btn" id="mapBtn" onclick="toggleMap()">MAP</button>
     <button class="dev-btn" id="devBtn" onclick="toggleDevOverlay()">DEV</button>
@@ -389,7 +389,7 @@
     <button class="mbtn sec" onclick="exportRoute()">Export</button>
     <button class="mbtn sec" onclick="importRouteClick()">Import</button>
     <button class="mbtn amb" onclick="openModal('mDemo')">Demo</button>
-    <button class="mbtn can" onclick="closeModal('mCourse')">Cancel</button>
+    <button class="mbtn can" onclick="cancelCourseEdit()">Cancel</button>
   </div>
   <input type="file" id="routeImportFile" accept="application/json,.json" style="display:none" onchange="handleRouteImport(event)">
 </div></div>
@@ -586,7 +586,7 @@
 
   <script defer src="./src/generated/tactician-core.js"></script>
   <script defer src="./src/legacy/runtime-state.js"></script>
-  <script defer src="./src/legacy/app-1.js?v=map-placement-1"></script>
+  <script defer src="./src/legacy/app-1.js?v=continuity-1"></script>
   <script defer src="./src/legacy/app-2.js"></script>
   <script defer src="./src/legacy/app-3.js"></script>
   <script defer src="./src/services/pwa.js"></script>
