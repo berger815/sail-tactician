@@ -1,11 +1,11 @@
 'use strict';
 
-const CACHE_NAME='tactician-shell-map-placement-1';
+const CACHE_NAME='tactician-shell-continuity-1';
 const SHELL=[
   './','./index.html','./manifest.webmanifest',
   './icons/tactician.svg',
-  './src/styles/legacy.css?v=map-placement-1','./src/generated/tactician-core.js',
-  './src/legacy/runtime-state.js','./src/legacy/app-1.js?v=map-placement-1','./src/legacy/app-2.js','./src/legacy/app-3.js',
+  './src/styles/legacy.css?v=continuity-1','./src/generated/tactician-core.js',
+  './src/legacy/runtime-state.js','./src/legacy/app-1.js?v=continuity-1','./src/legacy/app-2.js','./src/legacy/app-3.js',
   './src/services/pwa.js'
 ];
 

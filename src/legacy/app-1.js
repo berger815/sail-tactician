@@ -1192,6 +1192,69 @@ function updateRoundControl(){
 // ── Race phase helper ──────────────────────────────────────────
 function raceIsStarted(){return RACE.on&&RACE.epoch&&Date.now()>=RACE.epoch;}
 
+// Course setup is a transaction. Draft taps may be drawn immediately, but
+// they do not become the active race course (or trigger routing) until Set
+// Course. Cancel, mode changes, and iOS suspension restore the prior course.
+let COURSE_EDIT=null;
+let courseRecomputeTimer=null;
+function cloneCourseState(){
+  return JSON.parse(JSON.stringify({pinA:CRS.pinA,pinB:CRS.pinB,finA:CRS.finA,finB:CRS.finB,wpts:CRS.wpts,activeMark:CRS.activeMark,tackDur:CRS.tackDur}));
+}
+function applyCourseState(c){
+  if(!c)return;
+  CRS.pinA=c.pinA||null;CRS.pinB=c.pinB||null;CRS.finA=c.finA||null;CRS.finB=c.finB||null;
+  CRS.wpts=Array.isArray(c.wpts)?JSON.parse(JSON.stringify(c.wpts)):[];
+  CRS.activeMark=Number.isInteger(c.activeMark)?c.activeMark:(CRS.wpts.length?0:-1);
+  CRS.tackDur=Number(c.tackDur)||20;
+}
+function setCourseField(id,value,digits=6){
+  const el=G(id);if(!el)return;
+  el.value=Number.isFinite(Number(value))?Number(value).toFixed(digits):'';
+}
+function syncCourseFormFromState(){
+  setCourseField('cALat',CRS.pinA&&CRS.pinA.lat);setCourseField('cALon',CRS.pinA&&CRS.pinA.lon);
+  setCourseField('cBLat',CRS.pinB&&CRS.pinB.lat);setCourseField('cBLon',CRS.pinB&&CRS.pinB.lon);
+  if(G('cTackDur'))G('cTackDur').value=CRS.tackDur||20;
+  const custom=!!(CRS.finA&&CRS.finB);
+  if(G('finMode'))G('finMode').value=custom?'custom':'start';
+  setCourseField('cFALat',custom&&CRS.finA.lat);setCourseField('cFALon',custom&&CRS.finA.lon);
+  setCourseField('cFBLat',custom&&CRS.finB.lat);setCourseField('cFBLon',custom&&CRS.finB.lon);
+  toggleFinCustom();renderWptList();
+}
+function beginCourseEdit(){
+  if(!COURSE_EDIT){
+    const panel=G('sensorPanel');
+    COURSE_EDIT={snapshot:cloneCourseState(),previousMode:appMode,sensorPanelWasOpen:!!(panel&&panel.style.display==='flex')};
+  }
+  syncCourseFormFromState();
+}
+function courseMutation({recompute=false}={}){
+  dirty=true;
+  if(COURSE_EDIT)return;
+  saveState();if(recompute)refreshOptPath();
+}
+function restoreCourseAuxPanel(session){
+  const panel=G('sensorPanel');
+  if(panel&&session&&session.sensorPanelWasOpen)panel.style.display='flex';
+}
+function discardCourseEdit({silent=false,restoreMode=true}={}){
+  if(!COURSE_EDIT)return;
+  const session=COURSE_EDIT;COURSE_EDIT=null;
+  applyCourseState(session.snapshot);syncCourseFormFromState();
+  G('mCourse')&&G('mCourse').classList.remove('open');
+  if(restoreMode&&appMode!==session.previousMode)setMode(session.previousMode,true);
+  restoreCourseAuxPanel(session);dirty=true;
+  if(!silent)toast('Course changes discarded');
+}
+function cancelCourseEdit(){
+  if(mapPlacement)cancelMapPlacement({restoreMode:false,silent:true});
+  discardCourseEdit();
+}
+function scheduleCourseRecompute(reason='course-set'){
+  clearTimeout(courseRecomputeTimer);
+  courseRecomputeTimer=setTimeout(()=>{if(!COURSE_EDIT){refreshOptPath();dirty=true;}},60);
+}
+
 function advanceMark(){
   const prev=activeMark();
   if(CRS.activeMark<CRS.wpts.length-1){
@@ -1207,31 +1270,36 @@ function saveCourse(){
   return safeRun('saveCourse',()=>{
     const v=id=>{const n=parseFloat(G(id).value);return isNaN(n)?null:n;};
     const aL=v('cALat'),aO=v('cALon'),bL=v('cBLat'),bO=v('cBLon');
-    if(!aL||!bL){toast('Need both start pins');return;}
+    if(aL==null||aO==null||bL==null||bO==null){toast('Need both start pins');return;}
     CRS.pinA={lat:aL,lon:aO};CRS.pinB={lat:bL,lon:bO};
     CRS.tackDur=parseInt(G('cTackDur').value)||20;
     const fm=G('finMode').value;
-    if(fm==='custom'){const fa=v('cFALat'),fo=v('cFALon'),fb=v('cFBLat'),fbo=v('cFBLon');if(fa&&fb){CRS.finA={lat:fa,lon:fo};CRS.finB={lat:fb,lon:fbo};}}
+    if(fm==='custom'){
+      const fa=v('cFALat'),fo=v('cFALon'),fb=v('cFBLat'),fbo=v('cFBLon');
+      if(fa==null||fo==null||fb==null||fbo==null){toast('Need both finish pins');return;}
+      CRS.finA={lat:fa,lon:fo};CRS.finB={lat:fb,lon:fbo};
+    }
     else{CRS.finA=null;CRS.finB=null;}
     if(CRS.wpts.length>0&&CRS.activeMark<0)CRS.activeMark=0;
     if(!NAV.lat){const m=midLL(CRS.pinA,CRS.pinB);NAV.lat=m.lat-0.005;NAV.lon=m.lon;}
-    closeModal('mCourse');toast('Course set');dirty=true;saveState();refreshOptPath();
+    const session=COURSE_EDIT;COURSE_EDIT=null;
+    closeModal('mCourse');restoreCourseAuxPanel(session);toast('Course saved · updating route');dirty=true;saveState();scheduleCourseRecompute();
   });
 }
 function gpsToPin(w){if(NAV.lat===null){toast(sensorsOn?'Waiting for GPS fix…':'Tap Sensors first');return;}const id=w==='A'?['cALat','cALon']:['cBLat','cBLon'];G(id[0]).value=NAV.lat.toFixed(6);G(id[1]).value=NAV.lon.toFixed(6);toast('GPS → Pin '+w);}
-function clearLine(){CRS.pinA=null;CRS.pinB=null;G('cALat').value='';G('cALon').value='';G('cBLat').value='';G('cBLon').value='';toast('Line cleared');dirty=true;saveState();refreshOptPath();}
-function addWpt(){const lbl=G('wLbl').value.trim()||`${CRS.wpts.length+1}`,lat=parseFloat(G('wLat').value),lon=parseFloat(G('wLon').value);if(isNaN(lat)||isNaN(lon)){toast('Need lat/lon');return;}CRS.wpts.push({label:lbl,lat,lon,rounding:'port'});if(CRS.activeMark<0)CRS.activeMark=0;['wLbl','wLat','wLon'].forEach(id=>G(id).value='');renderWptList();saveState();dirty=true;toast(`Mark ${lbl} added`);}
+function clearLine(){CRS.pinA=null;CRS.pinB=null;G('cALat').value='';G('cALon').value='';G('cBLat').value='';G('cBLon').value='';toast('Line cleared');courseMutation({recompute:true});}
+function addWpt(){const lbl=G('wLbl').value.trim()||`${CRS.wpts.length+1}`,lat=parseFloat(G('wLat').value),lon=parseFloat(G('wLon').value);if(isNaN(lat)||isNaN(lon)){toast('Need lat/lon');return;}CRS.wpts.push({label:lbl,lat,lon,rounding:'port'});if(CRS.activeMark<0)CRS.activeMark=0;['wLbl','wLat','wLon'].forEach(id=>G(id).value='');renderWptList();courseMutation();toast(`Mark ${lbl} added`);}
 function gpsToWpt(){if(NAV.lat===null){toast(sensorsOn?'Waiting for GPS fix…':'Tap Sensors first');return;}G('wLat').value=NAV.lat.toFixed(6);G('wLon').value=NAV.lon.toFixed(6);toast('GPS loaded');}
-function clearWpts(){CRS.wpts=[];CRS.activeMark=-1;renderWptList();saveState();dirty=true;toast('Marks cleared');}
-function toggleRnd(i){const r=CRS.wpts[i].rounding;CRS.wpts[i].rounding=r==='port'?'stbd':r==='stbd'?'none':'port';renderWptList();saveState();}
-function deleteWpt(i){CRS.wpts.splice(i,1);if(CRS.activeMark>=CRS.wpts.length)CRS.activeMark=CRS.wpts.length-1;renderWptList();saveState();dirty=true;}
+function clearWpts(){CRS.wpts=[];CRS.activeMark=-1;renderWptList();courseMutation();toast('Marks cleared');}
+function toggleRnd(i){const r=CRS.wpts[i].rounding;CRS.wpts[i].rounding=r==='port'?'stbd':r==='stbd'?'none':'port';renderWptList();courseMutation();}
+function deleteWpt(i){CRS.wpts.splice(i,1);if(CRS.activeMark>=CRS.wpts.length)CRS.activeMark=CRS.wpts.length-1;renderWptList();courseMutation();}
 function duplicateWpt(i){
   const w=CRS.wpts[i];if(!w)return;
   CRS.wpts.push({label:w.label,lat:w.lat,lon:w.lon,rounding:w.rounding||'port',reuseOf:i});
-  renderWptList();saveState();dirty=true;refreshOptPath();toast('Added another visit to '+w.label);
+  renderWptList();courseMutation({recompute:true});toast('Added another visit to '+w.label);
 }
 
-function setActiveMark(i){CRS.activeMark=i;renderWptList();saveState();dirty=true;refreshOptPath();toast('Active mark → '+CRS.wpts[i].label);}
+function setActiveMark(i){CRS.activeMark=i;renderWptList();courseMutation({recompute:true});toast('Active mark → '+CRS.wpts[i].label);}
 function renderWptList(){const el=G('wptList');el.innerHTML='';
 if(CRS.wpts.length>0){const hint=document.createElement('div');hint.style.cssText='font-family:var(--mono);font-size:8px;color:var(--muted);margin-bottom:6px;letter-spacing:0.08em';hint.textContent='TAP ROW TO SET ACTIVE MARK';el.appendChild(hint);}
 CRS.wpts.forEach((w,i)=>{const d=document.createElement('div');d.className='wpt-item'+(i===CRS.activeMark?' cur':'');
@@ -1250,7 +1318,7 @@ function loadLR(){
   CRS.pinB={lat:33.8393,lon:-78.6054};
   CRS.wpts=[{label:'1',lat:33.8271,lon:-78.6193,rounding:'port'}];
   CRS.finA=null;CRS.finB=null;CRS.activeMark=0;CRS.tackDur=20;
-  renderWptList();saveState();dirty=true;refreshOptPath();toast('Little River sausage loaded — tap Start Demo');
+  syncCourseFormFromState();courseMutation({recompute:true});toast('Little River sausage loaded — tap Start Demo');
 }
 function startDemo(){
   if(demoInt)clearInterval(demoInt);
@@ -1634,7 +1702,9 @@ function renderRecorderPanel(){
 }
 
 // ── MODE ──────────────────────────────────────────────────
-function setMode(m){
+function setMode(m,preserveTransient=false,persist=true){
+  if(!preserveTransient&&mapPlacement)cancelMapPlacement({restoreMode:false,silent:true});
+  if(!preserveTransient&&COURSE_EDIT)discardCourseEdit({silent:true,restoreMode:false});
   appMode=m;
   G('modeStart').classList.toggle('gone',m!=='start');
   G('modeRace').classList.toggle('gone',m!=='race');
@@ -1643,21 +1713,24 @@ function setMode(m){
   G('mBtnR').classList.toggle('on',m==='race');
   G('mBtnP')&&G('mBtnP').classList.toggle('on',m==='plan');
   if(m==='plan')updatePlanFetchStatus();
-  dirty=true;
+  dirty=true;if(persist&&!COURSE_EDIT)saveState();
 }
 
 // ── GUN ───────────────────────────────────────────────────
 function selSeq(n){seqSel=n;['sq5','sq3','sq10','sq0'].forEach(id=>G(id).classList.remove('on'));const m={5:'sq5',3:'sq3',10:'sq10',0:'sq0'};if(m[n])G(m[n]).classList.add('on');G('customMinRow').style.display=n===0?'block':'none';}
-function startGun(){const m=seqSel===0?parseInt(G('customMins').value)||5:seqSel;RACE.epoch=Date.now()+m*60000;RACE.on=true;RACE.started=false;G('gunBar').classList.add('vis');if(gunInt)clearInterval(gunInt);gunInt=setInterval(tickGun,200);tickGun();G('btnTimer').classList.add('on');closeModal('mTimer');}
-function syncGun(){if(!RACE.on||!RACE.epoch)return;const rem=RACE.epoch-Date.now();RACE.epoch=Date.now()+Math.round(rem/60000)*60000;closeModal('mTimer');toast('Synced');}
-function stopGun(){if(gunInt)clearInterval(gunInt);RACE.on=false;RACE.epoch=null;G('gunBar').className='gun-bar';G('btnTimer').classList.remove('on');}
+function startGun(){const m=seqSel===0?parseInt(G('customMins').value)||5:seqSel;RACE.epoch=Date.now()+m*60000;RACE.on=true;RACE.started=false;G('gunBar').classList.add('vis');if(gunInt)clearInterval(gunInt);gunInt=setInterval(tickGun,200);tickGun();G('btnTimer').classList.add('on');closeModal('mTimer');saveState();}
+function syncGun(){if(!RACE.on||!RACE.epoch)return;const rem=RACE.epoch-Date.now();RACE.epoch=Date.now()+Math.round(rem/60000)*60000;closeModal('mTimer');toast('Synced');saveState();}
+function stopGun(){if(gunInt)clearInterval(gunInt);gunInt=null;RACE.on=false;RACE.epoch=null;RACE.started=false;G('gunBar').className='gun-bar';G('btnTimer').classList.remove('on');saveState();}
 function tickGun(){
   if(!RACE.on||!RACE.epoch)return;
   const rem=RACE.epoch-Date.now(),bar=G('gunBar');
   if(rem<=0){
     G('gunTime').textContent='GO!';G('gunPhase').textContent='RACING';
     bar.className='gun-bar vis go';
-    if(rem<-4000){RACE.started=true;stopGun();setMode('race');}
+    if(rem<-4000){
+      RACE.started=true;if(gunInt)clearInterval(gunInt);gunInt=null;RACE.on=false;RACE.epoch=null;
+      G('gunBar').className='gun-bar';G('btnTimer').classList.remove('on');setMode('race');saveState();
+    }
     return;
   }
   const ts=Math.ceil(rem/1000),m=Math.floor(ts/60),s=ts%60;
@@ -1666,7 +1739,7 @@ function tickGun(){
   G('gunPhase').textContent=ts>60?`${Math.ceil(ts/60)} MIN`:(ts<=10?'FINAL!':'1 MIN');
   dirty=true;
 }
-G('btnSync').onclick=()=>{if(!RACE.on||!RACE.epoch)return;const rem=RACE.epoch-Date.now();RACE.epoch=Date.now()+Math.round(rem/60000)*60000;toast('Synced');};
+G('btnSync').onclick=()=>{if(!RACE.on||!RACE.epoch)return;const rem=RACE.epoch-Date.now();RACE.epoch=Date.now()+Math.round(rem/60000)*60000;toast('Synced');saveState();};
 
 // ── SENSORS ───────────────────────────────────────────────
 async function toggleSensors(){if(sensorsOn)stopSensors();else await startSensors();}
@@ -1677,25 +1750,29 @@ function openSensorsPanel(){
   panel.style.display='flex';
 }
 async function startSensors(){
+  // Mark the request active before awaiting iOS permission prompts so a second
+  // tap stops this exact session instead of starting a duplicate GPS watch.
+  sensorsOn=true;
   G('btnSensors').classList.add('on');
+  ['pGPS','pHDG'].forEach(p=>pill(p,'warn'));
   if('geolocation'in navigator)gpsW=navigator.geolocation.watchPosition(onGPS,()=>pill('pGPS','warn'),{enableHighAccuracy:true,maximumAge:1000,timeout:15000});
   else pill('pGPS','warn');
   if(window.DeviceOrientationEvent){
     if(typeof DeviceOrientationEvent.requestPermission==='function'){
-      try{const r=await DeviceOrientationEvent.requestPermission();if(r==='granted')listenOri();else pill('pHDG','warn');}
+      try{const r=await DeviceOrientationEvent.requestPermission();if(r==='granted'&&sensorsOn)listenOri();else pill('pHDG','warn');}
       catch{pill('pHDG','warn');}
-    }else listenOri();
+    }else if(sensorsOn)listenOri();
   }else pill('pHDG','warn');
-  sensorsOn=true;toast('Sensors on');
+  if(sensorsOn)toast('Sensors on');
 }
-function stopSensors(){if(gpsW!=null)navigator.geolocation.clearWatch(gpsW);window.removeEventListener('deviceorientationabsolute',onOriA,true);window.removeEventListener('deviceorientation',onOriR,true);absOri=false;sensorsOn=false;G('btnSensors').classList.remove('on');['pGPS','pHDG'].forEach(p=>pill(p,''));kfH.reset();kfS.reset();kfLat.reset();kfLon.reset();_hdgBuf.length=0;toast('Sensors off');}
+function stopSensors(){if(gpsW!=null)navigator.geolocation.clearWatch(gpsW);gpsW=null;window.removeEventListener('deviceorientationabsolute',onOriA,true);window.removeEventListener('deviceorientation',onOriR,true);window.removeEventListener('devicemotion',onMotion,true);absOri=false;sensorsOn=false;G('btnSensors').classList.remove('on');['pGPS','pHDG'].forEach(p=>pill(p,''));kfH.reset();kfS.reset();kfLat.reset();kfLon.reset();_hdgBuf.length=0;imuAccBuf.length=0;toast('Sensors off');}
 function listenOri(){
   window.addEventListener('deviceorientationabsolute',onOriA,true);
   window.addEventListener('deviceorientation',onOriR,true);
   // DeviceMotion for roll/pitch rates and acceleration
   if(window.DeviceMotionEvent){
     if(typeof DeviceMotionEvent.requestPermission==='function'){
-      DeviceMotionEvent.requestPermission().then(r=>{if(r==='granted')window.addEventListener('devicemotion',onMotion,true);}).catch(()=>{});
+      DeviceMotionEvent.requestPermission().then(r=>{if(r==='granted'&&sensorsOn)window.addEventListener('devicemotion',onMotion,true);}).catch(()=>{});
     }else{
       window.addEventListener('devicemotion',onMotion,true);
     }
@@ -1762,6 +1839,7 @@ function routePackage(){
   return {
     app:'TACTICIAN',version:'07 REF CORE',savedAt:new Date().toISOString(),
     course:{pinA:CRS.pinA,pinB:CRS.pinB,finA:CRS.finA,finB:CRS.finB,wpts:CRS.wpts,activeMark:CRS.activeMark,tackDur:CRS.tackDur},
+    race:{on:RACE.on,epoch:RACE.epoch,started:RACE.started},
     wind:{twd:WIND.twd,tws:WIND.tws,fetchedAt:WIND.fetchedAt,observedAt:WIND.observedAt,src:WIND.src},
     polar:{table:polarTable,angles:polarAngles},
     nav:{lat:NAV.lat,lon:NAV.lon,hdg:NAV.hdg,sog:NAV.sog,cog:NAV.cog},
@@ -1776,6 +1854,7 @@ function applyRoutePackage(p,fromImport=false){
   if(Array.isArray(c.wpts))CRS.wpts=c.wpts;
   if(c.activeMark!=null)CRS.activeMark=c.activeMark;else if(CRS.wpts.length&&CRS.activeMark<0)CRS.activeMark=0;
   if(c.tackDur)CRS.tackDur=c.tackDur;
+  if(p.race){RACE.on=!!p.race.on;RACE.epoch=Number.isFinite(Number(p.race.epoch))?Number(p.race.epoch):null;RACE.started=!!p.race.started;}
   if(p.wind){if(p.wind.twd!=null)WIND.twd=p.wind.twd;if(p.wind.tws!=null)WIND.tws=p.wind.tws;if(p.wind.fetchedAt)WIND.fetchedAt=p.wind.fetchedAt;if(p.wind.observedAt)WIND.observedAt=p.wind.observedAt;if(p.wind.src)WIND.src=p.wind.src;}
   if(p.twd!=null)WIND.twd=p.twd;if(p.tws!=null)WIND.tws=p.tws;
   const pol=p.polar||{};if(pol.table){polarTable=pol.table;const angs=Object.keys(pol.table).map(Number).sort((a,b)=>a-b);buildPolarDOM(angs.map(a=>[a,...pol.table[a]]));}
@@ -1807,12 +1886,17 @@ function loadState(){
     applyRoutePackage(p,false);
     if(p.nav&&!NAV.lat){['lat','lon','hdg','sog','cog'].forEach(k=>{if(p.nav[k]!=null)NAV[k]=p.nav[k];});}
     if((p.settings||{}).imuCal&&p.settings.imuCal.calibrated){setTimeout(()=>{const cb=G('calBtn');if(cb){cb.style.background='var(--green)';cb.style.color='var(--ink)';cb.textContent='IMU CAL ✓';}},500);}
+    const restoredMode=((p.settings||{}).mode&&['plan','start','race'].includes(p.settings.mode))?p.settings.mode:'start';
+    setMode(restoredMode,true);
+    if(RACE.on&&RACE.epoch){
+      if(gunInt)clearInterval(gunInt);gunInt=setInterval(tickGun,200);G('gunBar').classList.add('vis');G('btnTimer').classList.add('on');tickGun();
+    }
     dirty=true;refreshOptPath();toast('Session restored');
   }catch(e){console.warn('loadState failed',e);}
 }
 function exportRoute(){
   return safeRun('exportRoute',()=>{
-    saveState();
+    if(!COURSE_EDIT)saveState();
     const data=JSON.stringify(routePackage(),null,2);
     const blob=new Blob([data],{type:'application/json'});
     const a=document.createElement('a');
@@ -1827,12 +1911,22 @@ function importRouteClick(){const f=G('routeImportFile');if(f){f.value='';f.clic
 function handleRouteImport(ev){
   const file=ev.target.files&&ev.target.files[0];if(!file)return;
   const r=new FileReader();
-  r.onload=()=>safeRun('importRoute',()=>{const p=JSON.parse(r.result);if(!applyRoutePackage(p,true)){toast('Import failed');return;}saveState();closeModal('mCourse');toast('Route imported');});
+  r.onload=()=>safeRun('importRoute',()=>{const p=JSON.parse(r.result);if(!applyRoutePackage(p,true)){toast('Import failed');return;}const session=COURSE_EDIT;COURSE_EDIT=null;saveState();closeModal('mCourse');restoreCourseAuxPanel(session);scheduleCourseRecompute('route-import');toast('Route imported');});
   r.onerror=()=>toast('Import failed');
   r.readAsText(file);
 }
-window.addEventListener('beforeunload',saveState);
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')saveState();});
+window.addEventListener('beforeunload',()=>{
+  if(mapPlacement)cancelMapPlacement({restoreMode:true,silent:true});
+  if(COURSE_EDIT)discardCourseEdit({silent:true,restoreMode:false});
+  saveState();
+});
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='hidden'){
+    if(mapPlacement)cancelMapPlacement({restoreMode:true,silent:true});
+    if(COURSE_EDIT)discardCourseEdit({silent:true,restoreMode:false});
+    saveState();
+  }
+});
 
 // ── CANVAS / TILES ────────────────────────────────────────
 const cvT=G('cvTiles'),ctxT=cvT.getContext('2d');
@@ -1841,9 +1935,14 @@ function resizeCvs(){const w=cvM.parentElement.clientWidth,h=cvM.parentElement.c
 new ResizeObserver(resizeCvs).observe(G('chartWrap'));resizeCvs();
 
 const TILE='https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const TILE_CACHE_MAX=196;
 function ll2tile(lat,lon,z){const n=2**z,x=Math.floor((lon+180)/360*n),lr=lat*Math.PI/180,y=Math.floor((1-Math.log(Math.tan(lr)+1/Math.cos(lr))/Math.PI)/2*n);return{x,y,z};}
 function tile2ll(x,y,z){const n=2**z,lon=x/n*360-180,lr=Math.atan(Math.sinh(Math.PI*(1-2*y/n)));return{lat:lr*180/Math.PI,lon};}
-function getTile(z,x,y){const k=`${z}/${x}/${y}`;if(tileCache[k])return tileCache[k];const img=new Image();img.crossOrigin='anonymous';img.onload=()=>{tileCache[k].ok=true;dirty=true;};img.onerror=()=>{tileCache[k].err=true;};img.src=TILE.replace('{z}',z).replace('{x}',x).replace('{y}',y);return tileCache[k]={img,ok:false,err:false};}
+function getTile(z,x,y){
+  const k=`${z}/${x}/${y}`;if(tileCache[k])return tileCache[k];
+  const keys=Object.keys(tileCache);if(keys.length>=TILE_CACHE_MAX)keys.slice(0,keys.length-TILE_CACHE_MAX+1).forEach(old=>delete tileCache[old]);
+  const img=new Image();img.crossOrigin='anonymous';img.onload=()=>{if(tileCache[k])tileCache[k].ok=true;dirty=true;};img.onerror=()=>{if(tileCache[k])tileCache[k].err=true;};img.src=TILE.replace('{z}',z).replace('{x}',x).replace('{y}',y);return tileCache[k]={img,ok:false,err:false};
+}
 
 function renderTiles(b,W,H){
   if(!VIEW.map)return;
@@ -1902,13 +2001,24 @@ function updateMapPlacementUI(){
   G('mapSetupPlanAction').style.display=isPlan?'block':'none';
   ['pinA','pinB','mark'].forEach(target=>G('mapSetup'+(target==='pinA'?'PinA':target==='pinB'?'PinB':'Mark')).classList.toggle('on',mapPlacement.target===target));
   G('mapSetupPlanAction').classList.toggle('on',mapPlacement.target==='planStart');
-  G('mapSetupDone').textContent=isPlan?'BACK TO PREP':'BACK TO COURSE';
+  G('mapSetupDone').textContent=isPlan?'CANCEL':'BACK TO COURSE';
+}
+function setMapPlacementShell(active){
+  const app=document.querySelector('.app');if(app)app.classList.toggle('map-placement-active',!!active);
+  ['mBtnP','mBtnS','mBtnR'].forEach(id=>{const el=G(id);if(el)el.disabled=!!active;});
 }
 function beginMapPlacement(target,context,returnTab){
+  if(context==='course')beginCourseEdit();
   const previousMode=appMode;
-  mapPlacement={target,context,returnTab:returnTab||'line',previousMode};
+  const sensorPanel=G('sensorPanel');
+  mapPlacement={
+    target,context,returnTab:returnTab||'line',previousMode,placed:false,
+    previousPlanStart:PLAN.start?{...PLAN.start}:null,previousPlanMode:PLAN.startMode,
+    sensorPanelWasOpen:!!(sensorPanel&&sensorPanel.style.display==='flex')
+  };
+  if(sensorPanel)sensorPanel.style.display='none';
   closeModal('mCourse');
-  setMode('race');
+  setMode('race',true,false);setMapPlacementShell(true);
   VIEW.locked=false;VIEW.scale=1;VIEW.ox=0;VIEW.oy=0;
   _lastBoundsKey='';
   updateMapPlacementUI();dirty=true;
@@ -1923,17 +2033,37 @@ function selectMapPlacementTarget(target){
   updateMapPlacementUI();
   toast(`Tap map to place ${mapPlacementLabel(target)}`);
 }
+function restorePlacementAux(done){
+  if(done&&done.context==='plan'&&done.sensorPanelWasOpen){const p=G('sensorPanel');if(p)p.style.display='flex';}
+}
 function finishMapPlacement(){
   if(!mapPlacement)return;
   const done=mapPlacement;
-  mapPlacement=null;
+  mapPlacement=null;setMapPlacementShell(false);
   if(done.context==='plan')planStartTapArmed=false;
   updateMapPlacementUI();
-  setMode(done.previousMode||'start');
+  setMode(done.previousMode||'start',true);
   if(done.context==='course'){
     renderWptList();openModal('mCourse');mTab('mCourse',done.returnTab||'line');
-  }else setPlanStartMode(PLAN.start?'custom':PLAN.startMode);
+  }else{
+    setPlanStartMode(PLAN.start?'custom':PLAN.startMode);restorePlacementAux(done);
+    if(done.placed)saveState();
+  }
   dirty=true;
+}
+function cancelMapPlacement({restoreMode=true,silent=false}={}){
+  if(!mapPlacement)return;
+  const done=mapPlacement;mapPlacement=null;planStartTapArmed=false;setMapPlacementShell(false);updateMapPlacementUI();
+  if(done.context==='plan'){
+    PLAN.start=done.previousPlanStart?{...done.previousPlanStart}:null;PLAN.startMode=done.previousPlanMode||'mid';setPlanStartMode(PLAN.startMode);restorePlacementAux(done);
+  }
+  if(restoreMode)setMode(done.previousMode||'start',true);
+  dirty=true;if(!silent)toast('Placement cancelled');
+}
+function leaveMapPlacement(){
+  if(!mapPlacement)return;
+  if(mapPlacement.context==='plan')cancelMapPlacement();
+  else finishMapPlacement();
 }
 function handleMapTapClient(clientX,clientY){
   if(suppressTap||VIEW.tapMoved)return;
@@ -1964,11 +2094,14 @@ function handleMapTapClient(clientX,clientY){
 }
 cvM.addEventListener('touchend',e=>{
   if(e.touches.length>0||VIEW.tapMoved)return; // only final clean single-tap
+  const touch=e.changedTouches&&e.changedTouches[0];
+  if(!touch||suppressTap)return;
+  // In an explicit setup flow every deliberate tap is data. Never reinterpret
+  // a quick second pin/mark tap as the Race map's double-tap zoom gesture.
+  if(mapPlacement){lastTap=0;_lastTouchMapTap=Date.now();handleMapTapClient(touch.clientX,touch.clientY);return;}
   const n=Date.now();
   if(n-lastTap<280){VIEW.scale=1;VIEW.ox=0;VIEW.oy=0;VIEW.locked=false;suppressTap=true;setTimeout(()=>suppressTap=false,350);dirty=true;lastTap=n;return;}
   lastTap=n;
-  const touch=e.changedTouches&&e.changedTouches[0];
-  if(!touch||suppressTap)return;
   _lastTouchMapTap=Date.now();
   handleMapTapClient(touch.clientX,touch.clientY);
 },{passive:true});
@@ -2046,20 +2179,25 @@ function mapTapAdd(lat,lon){
     if(target==='planStart'){
       PLAN.start={lat,lon,label:'Custom'};PLAN.startMode='custom';planStartTapArmed=false;
       const a=G('pStartLat'),b=G('pStartLon');if(a)a.value=lat.toFixed(6);if(b)b.value=lon.toFixed(6);
-      toast('Plan start set from map');saveState();dirty=true;refreshOptPath();finishMapPlacement();return;
+      mapPlacement.placed=true;toast('Plan start set from map');dirty=true;finishMapPlacement();return;
     }
+    const existing=[];
+    if(target!=='pinA'&&CRS.pinA)existing.push(CRS.pinA);
+    if(target!=='pinB'&&CRS.pinB)existing.push(CRS.pinB);
+    CRS.wpts.forEach(w=>existing.push(w));
+    if(existing.some(p=>haversine(p.lat,p.lon,lat,lon)<6)){toast('Too close to an existing point · nudge and tap again');return;}
     if(target==='pinA'){
       CRS.pinA=pt;G('cALat').value=lat.toFixed(6);G('cALon').value=lon.toFixed(6);
-      mapPlacement.target='pinB';toast('Pin A set · tap Pin B');
+      mapPlacement.placed=true;mapPlacement.target='pinB';toast('Pin A set · tap Pin B');
     }else if(target==='pinB'){
       CRS.pinB=pt;G('cBLat').value=lat.toFixed(6);G('cBLon').value=lon.toFixed(6);
-      toast('Pin B set');saveState();dirty=true;refreshOptPath();finishMapPlacement();return;
+      mapPlacement.placed=true;toast('Pin B set');dirty=true;finishMapPlacement();return;
     }else{
       const label=String(CRS.wpts.length+1);
       CRS.wpts.push({label,lat,lon,rounding:'port'});if(CRS.activeMark<0)CRS.activeMark=0;
-      renderWptList();toast('Mark '+label+' added · tap again or Back to Course');
+      mapPlacement.placed=true;renderWptList();toast('Mark '+label+' added · tap again or Back to Course');
     }
-    updateMapPlacementUI();saveState();dirty=true;refreshOptPath();return;
+    updateMapPlacementUI();dirty=true;return;
   }
   if(planStartTapArmed){
     PLAN.start={lat,lon,label:'Custom'};
@@ -2068,19 +2206,11 @@ function mapTapAdd(lat,lon){
     planStartTapArmed=false;
     setPlanStartMode('custom');
     toast('Plan start set from map');
-    saveState();dirty=true;refreshOptPath();
+    saveState();dirty=true;
     return;
   }
-  if(!CRS.pinA){CRS.pinA=pt;G('cALat').value=lat.toFixed(6);G('cALon').value=lon.toFixed(6);toast('Tap set Pin A');}
-  else if(!CRS.pinB){CRS.pinB=pt;G('cBLat').value=lat.toFixed(6);G('cBLon').value=lon.toFixed(6);toast('Tap set Pin B');}
-  else{
-    const label=String(CRS.wpts.length+1);
-    CRS.wpts.push({label,lat,lon,rounding:'port'});
-    if(CRS.activeMark<0)CRS.activeMark=0;
-    renderWptList();
-    toast('Tap added Mark '+label);
-  }
-  saveState();dirty=true;refreshOptPath();
+  // Blank Race-map taps are navigation gestures only. Course points can be
+  // created solely through the explicit Course setup transaction.
 }
 
 function sr(base){return Math.max(base,base*Math.sqrt(VIEW.scale)*0.7);}
@@ -2120,6 +2250,9 @@ function updateSensorPanel(){
     G('btnTelem').classList.toggle('on',TELEM.active);
   }
 }
+// Freshness changes even when no new event arrives. Keep the confidence pills
+// honest without forcing a full chart redraw every second.
+setInterval(()=>{if(!document.hidden)safeRun('sensorFreshness',updateSensorPanel);},1000);
 function renderFrame(){
   updateStartUI();
   updateRaceUI();
@@ -2681,10 +2814,19 @@ function saveEditMark(){
 function G(id){return document.getElementById(id)}
 function pill(id,s){G(id).className='pill'+(s?' '+s:'')}
 function toast(msg){const t=G('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600)}
-function openModal(id){if(id==='mWind')renderWsrcList();G(id).classList.add('open')}
+function openModal(id){
+  if(mapPlacement)cancelMapPlacement();
+  if(id==='mWind')renderWsrcList();
+  if(id==='mCourse')beginCourseEdit();
+  G(id).classList.add('open');
+}
 function closeModal(id){G(id).classList.remove('open')}
 function mTab(mid,tab){document.querySelectorAll(`#${mid} .tp`).forEach(p=>p.classList.remove('on'));document.querySelectorAll(`#${mid} .mtab`).forEach(t=>t.classList.remove('on'));G(`${mid}-${tab}`).classList.add('on');document.querySelectorAll(`#${mid} .mtab`).forEach(t=>{if(t.getAttribute('onclick')?.includes(`'${tab}'`))t.classList.add('on');});}
-document.querySelectorAll('.modal-bg').forEach(bg=>bg.addEventListener('click',e=>{if(e.target===bg)bg.classList.remove('open')}));
+document.querySelectorAll('.modal-bg').forEach(bg=>bg.addEventListener('click',e=>{
+  if(e.target!==bg)return;
+  if(bg.id==='mCourse')cancelCourseEdit();
+  else bg.classList.remove('open');
+}));
 
 
 
@@ -2922,7 +3064,6 @@ function setPlanStartMode(m){
 }
 function armPlanStartTap(){
   planStartTapArmed=true;
-  setPlanStartMode('custom');
   beginMapPlacement('planStart','plan');
 }
 function gpsToPlanStart(){
@@ -3949,6 +4090,7 @@ function shouldReplanActiveSolution(origin,targets,reason,force){
 
 function computeActiveRaceSolution(reason='manual', preferPlanStart=false, force=false){
   return safeRun('computeActiveRaceSolution',()=>{
+    if(COURSE_EDIT)return ACTIVE_RACE_SOLUTION;
     const origin = activeSolutionOrigin(preferPlanStart);
     const targets = activeSolutionTargets();
     if(!origin||!targets.length||WIND.twd==null){
@@ -4014,6 +4156,7 @@ function computeActiveRaceSolution(reason='manual', preferPlanStart=false, force
 // line point; after the gun it starts from live GPS.
 refreshOptPath = function(){
   return safeRun('refreshOptPath.activeCore',()=>{
+    if(COURSE_EDIT)return optPath;
     const tgt=activeMark();
     if(!tgt){optPath=[];ACTIVE_RACE_SOLUTION=null;return optPath;}
     if(NAV.lat!==null&&NAV.lon!==null){
@@ -4051,9 +4194,7 @@ routeFirstInstruction = function(){
 // Publish Plan results into the same active-solution object after analysis.
 const _runPlanAnalysis_v0843 = runPlanAnalysis;
 runPlanAnalysis = function(){
-  const r=_runPlanAnalysis_v0843.apply(this,arguments);
-  setTimeout(()=>{computeActiveRaceSolution('plan-analysis',true,true);dirty=true;},120);
-  return r;
+  return _runPlanAnalysis_v0843.apply(this,arguments);
 };
 
 // Show solution identity in Race chip so divergence is obvious. Dev-only.
@@ -4317,11 +4458,11 @@ function trustCoreRoutePortfolio(fLat,fLon,toLat,toLon){
   if(recommended)recommended.path.meta.alternatives=alternatives.slice(1,5).map(x=>({label:x.label,planner:x.planner,etaSec:x.etaSec,maneuvers:x.maneuverCount,confidence:x.confidence}));
   return {recommended,alternatives,all,diag:{reason:leg.reason,engineVersion:leg.engineVersion,rawTotal:all.length}};
 }
-function trustCoreCoursePortfolio({origin,targets,windModel,currentSetDegrees,currentDriftKnots,leewayDegrees,tackPenaltySeconds,gybePenaltySeconds}){
+function trustCoreCoursePortfolio({origin,targets,windModel,currentSetDegrees,currentDriftKnots,leewayDegrees,tackPenaltySeconds,gybePenaltySeconds,beamWidth=24}){
   const result=TacticianCore.solveLegacyCourse({
     origin,targets,polarTable,windSpeeds:POLAR_TWS,windModel,
     currentSetDegrees,currentDriftKnots,leewayDegrees,tackPenaltySeconds,gybePenaltySeconds,
-    beamWidth:24
+    beamWidth
   });
   const solution=result&&result.solution;
   if(!solution)return null;
@@ -4344,7 +4485,7 @@ computeCoursePortfolio = function(fLat,fLon){
   const targets=courseTargets();
   if(!targets.length)return null;
   const settings=trustCoreSettings();
-  const cp=trustCoreCoursePortfolio({origin:{lat:fLat,lon:fLon},targets,windModel:trustCoreRaceWindModel(),...settings});
+  const cp=trustCoreCoursePortfolio({origin:{lat:fLat,lon:fLon},targets,windModel:trustCoreRaceWindModel(),beamWidth:12,...settings});
   if(cp){coursePortfolio=cp;routePortfolio=cp.firstPF;}
   return cp;
 };
