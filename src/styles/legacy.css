@@ -469,3 +469,6 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 #welcome button:last-child{border-color:transparent;background:transparent;color:var(--teal)}
 #welcome p{display:block}
 #welcome strong{font-size:clamp(21px,6vw,30px)}
+#routeSource{font:700 11px var(--mono);color:#c7dfef;text-align:center;letter-spacing:.04em}
+#cancelClock[hidden]{display:none}
+#mReset p{font:15px/1.45 system-ui;color:#cadeea;margin-bottom:16px}

@@ -33,7 +33,7 @@ with sync_playwright() as pw:
     assert js("!!COURSE_EDIT && !startMetrics() && G('tsCOMMIT').textContent==='--'")
     assert js("G('nextAction').textContent.includes('too close')")
     js("G('cBLon').value=-78.60;syncCourseDraftFromForm();saveCourse();renderFrame()")
-    assert js("G('wtvEl').textContent==='NO DATA' && G('ctsApp').textContent==='---°'")
+    assert js("G('wtvEl').textContent==='NO DATA' && G('ctsTApp').textContent==='BEARING' && G('ctsPost').textContent==='---°'")
     assert js("G('nextAction').getBoundingClientRect().top>=G('cvLC').getBoundingClientRect().bottom")
     click("#nextAction")
     assert js("G('mCourse-marks').classList.contains('on')")

@@ -7,12 +7,12 @@ const app2 = readFileSync(new URL('../src/legacy/app-2.js', import.meta.url), 'u
 
 describe('application shell', () => {
   it('loads extracted assets', () => {
-    expect(html).toContain('<link rel="stylesheet" href="./src/styles/legacy.css?v=helm-2">');
+    expect(html).toContain('<link rel="stylesheet" href="./src/styles/legacy.css?v=helm-3">');
     expect(html).toContain('<script defer src="./src/generated/tactician-core.js"></script>');
     expect(html).toContain('<script defer src="./src/legacy/runtime-state.js"></script>');
-    expect(html).toContain('<script defer src="./src/legacy/app-1.js?v=helm-2"></script>');
-    expect(html).toContain('<script defer src="./src/legacy/app-2.js"></script>');
-    expect(html).toContain('<script defer src="./src/legacy/app-3.js?v=helm-2"></script>');
+    expect(html).toContain('<script defer src="./src/legacy/app-1.js?v=helm-3"></script>');
+    expect(html).toContain('<script defer src="./src/legacy/app-2.js?v=helm-3"></script>');
+    expect(html).toContain('<script defer src="./src/legacy/app-3.js?v=helm-3"></script>');
   });
 
   it('loads runtime state before application behavior', () => {

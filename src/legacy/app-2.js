@@ -22,13 +22,12 @@
       const a=path[i],b=path[i+1];
       if(!a||!b||a.lat==null||b.lat==null)continue;
       const d=haversine(a.lat,a.lon,b.lat,b.lon);
-      if(d<5)continue;
-      const hdg=brng(a.lat,a.lon,b.lat,b.lon);
-      const side=sideFromHdg(hdg);
+      if(!Number.isFinite(b.helm))break;
+      const hdg=b.helm,side=b.boardSide;
       const action=side==='reach'?'REACH':(side==='stbd'?'STARBOARD TACK':'PORT TACK');
       const short=side==='reach'?'REACH':(side==='stbd'?'STBD':'PORT');
       const to=(b.label||b.kind||b.type||(i===path.length-2?'FIN':''))||'';
-      out.push({idx:i,a,b,dist:d,hdg,side,action,short,to});
+      out.push({idx:i,a,b,dist:d,hdg,track:b.track,side,action,short,to});
       if(maxRows&&out.length>=maxRows)break;
     }
     return out;
@@ -59,7 +58,8 @@
   function fmtLegNm(m){return isFinite(m)?(m/1852).toFixed((m/1852)<1?'2':'1')+'nm':'--';}
   function legVerb(seg){
     if(!seg)return 'Set course and wind.';
-    const h=Math.round(seg.hdg)+'°';
+    const h=Math.round(seg.hdg)+'°T';
+    if(!RACE.started)return 'Planned '+h+' · '+seg.short;
     if(seg.side==='reach')return 'Steer '+h+' on a reach';
     return 'Steer '+h+' on '+(seg.side==='stbd'?'starboard tack':'port tack');
   }
@@ -89,14 +89,14 @@
     now.style.color=cur.side==='stbd'?'var(--green)':cur.side==='port'?'var(--red)':'var(--blue)';
     const sol=ACTIVE_RACE_SOLUTION;
     const review=(typeof RACE==='object'&&RACE.reviewSeg!=null);
-    sum.textContent=(trust.commandState==='ESTIMATE'?'ESTIMATE · ':'')+(review?'REVIEW':'ACTIVE')+' · '+fmtLegNm(cur.dist)+(sol?' · SOL '+sol.id:'');
+    sum.textContent=(trust.commandState==='ESTIMATE'?'ESTIMATE · ':'')+(review?'REVIEW':RACE.started?'ACTIVE':'PLANNED')+' · '+fmtLegNm(cur.dist)+(sol?' · SOL '+sol.id:'');
     list.innerHTML='';
     const card=document.createElement('div');
     card.className='race-leg-card';
     const colorClass=cur.side==='stbd'?'stbd':cur.side==='port'?'port':'reach';
     const target=cur.to?(' → '+cur.to):'';
     card.innerHTML=
-      '<div class="race-leg-title">'+(review?'REVIEW LEG ':'CURRENT LEG ')+(idx+1)+target+'</div>'+ 
+      '<div class="race-leg-title">'+(review?'REVIEW BOARD ':RACE.started?'CURRENT BOARD ':'PLANNED BOARD ')+(idx+1)+target+'</div>'+
       '<div class="race-leg-main"><span class="'+colorClass+'">'+legVerb(cur)+'</span></div>'+ 
       '<div class="race-leg-sub">Hold for '+fmtLegNm(cur.dist)+' · '+(cur.to?'to '+cur.to:'follow route')+'</div>'+ 
       '<div class="race-leg-next">'+(next?nextText(next):'Then: finish / advance mark')+'</div>';
@@ -125,6 +125,11 @@
     const trust=currentRecommendationTrust();
     if(ACTIVE_RACE_SOLUTION)ACTIVE_RACE_SOLUTION.trust=trust;
     const hn=G('heroNum'),hs=G('heroSub');
+    const brief=previewPlan();
+    const source=G('routeSource');
+    source.textContent=RACE.finishedAt?'':brief?
+      'PREP · '+brief.origin.label+' · '+Math.round(brief.windForBias.twd)+'°T / '+brief.windForBias.tws+' kt':
+      RACE.started?'RACING · GPS + '+(WIND.src||'NO WIND').toUpperCase():'PREVIEW · '+(ACTIVE_RACE_SOLUTION?.origin?.label||'SET COURSE');
     if(RACE.finishedAt){
       hn.textContent=elapsedTime(RACE.finishedAt);
       hn.className='hero-num none';
@@ -137,11 +142,18 @@
       if(hs){hs.textContent='NO RELIABLE SOLUTION · '+(trust.reasons[0]||'SENSOR INPUT UNAVAILABLE').toUpperCase();hs.className='hero-sub';}
       updateDirectionsPanel();return;
     }
-    const segs=routeSegs(); if(!segs.length)return;
+    const segs=routeSegs();
+    if(!segs.length){
+      hn.textContent='---°';hn.className='hero-num none';
+      hs.textContent=activeMark()?'NO FULL ROUTE · CHECK MARKS AND ROUNDINGS':'SET COURSE';
+      updateDirectionsPanel();return;
+    }
     const cur=segs[0];
+    source.textContent+=' · HDG °T';
     if(hn){hn.textContent=Math.round(cur.hdg)+'°';hn.className='hero-num '+(cur.side||'none');}
     if(hs){
-      hs.textContent=(trust.commandState==='ESTIMATE'?'ESTIMATE · ':'')+(cur.side==='reach'?'REACH':(cur.side==='stbd'?'STARBOARD TACK':'PORT TACK'))+' · HOLD '+fmtLegNm(cur.dist)+(cur.to?' · TO '+cur.to:'');
+      const side=cur.side==='reach'?'REACH':cur.side==='stbd'?'STBD':'PORT';
+      hs.textContent='EST · '+side+' · TRACK '+Math.round(cur.track)%360+'°T · '+fmtLegNm(cur.dist);
       hs.className='hero-sub '+(cur.side||'none');
     }
     // CLEANUP: updateModelPanel (set above in the base render chain) is still

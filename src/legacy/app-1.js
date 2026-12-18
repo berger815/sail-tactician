@@ -310,7 +310,7 @@ function commitPolar(persist=true){
   });
   if(persist)saveState();
 }
-function savePolar(){commitPolar();closeModal('mPolar');toast('Polar saved');refreshOptPath();}
+function savePolar(){invalidateBrief();commitPolar();closeModal('mPolar');toast('Polar saved');refreshOptPath();}
 function polarTwsBracket(tws){
   if(tws<=POLAR_TWS[0])return{lo:0,hi:0,t:0};
   const last=POLAR_TWS.length-1;
@@ -1070,36 +1070,20 @@ function refreshOptPath(){
 }
 
 // ── START LINE ANALYSIS ──────────────────────────────────
+function previewPlan(){
+  return !RACE.started&&!raceIsStarted()&&CRS.activeMark===0&&PLAN.result;
+}
 function startTargetPoint(){
-  // START v2 target priority: optimized legal start, selected plan start, GPS projection, midline.
-  if(typeof PLAN!=='undefined' && PLAN.startMode==='optimized' && PLAN.optStart && PLAN.optStart.lat!=null){
-    return {lat:PLAN.optStart.lat,lon:PLAN.optStart.lon,label:PLAN.optStart.label||('OPT '+Math.round((PLAN.optStart.frac||0)*100)+'%')};
-  }
-  const ps=(typeof planStartPoint==='function')?planStartPoint():null;
-  if(ps && ps.lat!=null && ps.lon!=null && (PLAN.startMode==='custom'||PLAN.startMode==='pinA'||PLAN.startMode==='pinB')) return ps;
-  if(NAV.lat!=null&&NAV.lon!=null&&CRS.pinA&&CRS.pinB){
-    const pr=projectedLinePointFor(NAV.lat,NAV.lon); if(pr)return pr;
-  }
-  if(CRS.pinA&&CRS.pinB)return linePointAt(0.5);
-  return null;
+  // Freeze the selected start at analysis, including a GPS or custom scenario.
+  return previewPlan()?.origin || planStartPoint();
 }
 function startPostInstructionFromTarget(tgt){
-  if(!tgt||!CRS.wpts.length||WIND.twd===null)return null;
-  const m1=CRS.wpts[0];
-  let path=null;
-  if(typeof computeCourseStrategyPath==='function')path=computeCourseStrategyPath(tgt.lat,tgt.lon);
-  if((!path||path.length<2) && typeof computePolarMultiTackPath==='function')path=computePolarMultiTackPath(tgt.lat,tgt.lon,m1.lat,m1.lon);
-  if((!path||path.length<2) && typeof computeOptPath==='function')path=computeOptPath(tgt.lat,tgt.lon,m1.lat,m1.lon);
-  if(path&&path.length>=2){
-    const a=path[0],b=path[1],z=path[path.length-1];
-    const hdg=brng(a.lat,a.lon,b.lat,b.lon);
-    const leg=(path.meta&&path.meta.leg)||classifyLeg(brng(a.lat,a.lon,z.lat,z.lon));
-    const tack=leg==='reach'?'reach':tackFromCourse(hdg);
-    const spd=(path.meta&&path.meta.avgVmg)||pBSP(angDiff(WIND.twd,hdg),WIND.tws||10)||0;
-    return {hdg,tack,spd:Math.max(0,spd),leg,path};
-  }
-  const hdg=brng(tgt.lat,tgt.lon,m1.lat,m1.lon);
-  return {hdg,tack:'reach',spd:pBSP(angDiff(WIND.twd,hdg),WIND.tws||10)||0,leg:classifyLeg(hdg),path:[tgt,m1]};
+  if(!tgt||RACE.started||!CRS.wpts.length)return null;
+  const path=ACTIVE_RACE_SOLUTION?.path;
+  if(!path?.length||haversine(tgt.lat,tgt.lon,path[0].lat,path[0].lon)>1)return null;
+  const board=path[1];
+  if(!Number.isFinite(board.helm))return null;
+  return {hdg:board.helm,tack:board.boardSide,spd:path.meta.avgVmg,path};
 }
 // Match the two-metre minimum used by the core line analysis.
 function usableLine(a,b){
@@ -1112,9 +1096,13 @@ function startMetrics(){
   const brgToStart=brng(NAV.lat,NAV.lon,tgt.lat,tgt.lon);
   const polarSpd=WIND.twd!==null?pBSP(angDiff(WIND.twd,brgToStart),WIND.tws||10):null;
   const metrics=TacticianCore.legacyStartMetrics({
-    navigation:NAV,wind:WIND,course:CRS,race:RACE,target:tgt,polarSpeedKnots:polarSpd,nowMs:Date.now()
+    navigation:{...NAV,hdg:NAV.cog},wind:WIND,course:CRS,race:RACE,target:tgt,polarSpeedKnots:polarSpd,nowMs:Date.now()
   });
   if(!metrics)return null;
+  // SOG belongs with COG. A stalled or receding boat has no measured ETA.
+  if(!Number.isFinite(NAV.cog)||metrics.closingMS<=0.15||metrics.distM<=NAV.gpsAcc){
+    metrics.ttl=null;metrics.burn=null;
+  }
   const post=startPostInstructionFromTarget(tgt);
   return {...metrics,post,trust:currentRecommendationTrust()};
 }
@@ -1174,7 +1162,7 @@ function updateRoundControl(){
   G('maLblV').textContent=done?'FINISHED':!tm?'NO MARK':finish?'FINISH LINE':
     tm.label+(side==='none'?'':' · LEAVE '+(side==='stbd'?'STBD':'PORT'));
   G('maHintV').textContent=done?'Elapsed from gun':!tm?'Add marks in Course':finish?'Tap after crossing':
-    'Mark '+(CRS.activeMark+1)+' of '+CRS.wpts.length+' · tap after rounding';
+    'Mark '+(CRS.activeMark+1)+' of '+CRS.wpts.length+(RACE.started?' · tap after rounding':' · direct from boat');
   btn.textContent=done?'RESULTS':!tm?'COURSE':!RACE.started?(RACE.on?'WAIT FOR GO':'START NOW'):finish?'FINISH':'ROUNDED →';
   btn.disabled=!!(tm&&RACE.on&&!RACE.started);
   G('undoRound').hidden=!RACE.splits?.length&&!done;
@@ -1358,6 +1346,7 @@ function enterPractice(){
   if(COURSE_EDIT)cancelCourseEdit();
   if(sensorsOn)stopSensors();
   practicing=true;
+  invalidateBrief();
   G('exitPractice').hidden=false;
   return true;
 }
@@ -1785,10 +1774,17 @@ function resumeClock(){
   G('btnTimer').classList.add('on');
   tickGun();
 }
-function startGun(immediate=false){
+function confirmClockChange(label,action){
+  closeModal('mTimer');closeModal('mResults');
+  G('resetQuestion').textContent=label+'?';
+  G('resetConfirm').textContent=label;
+  G('resetConfirm').onclick=()=>{closeModal('mReset');action();};
+  openModal('mReset');
+}
+function startGun(immediate=false,confirmed=false){
   const m=seqSel||Number(G('customMins').value);
   if(!immediate&&(!Number.isInteger(m)||m<1||m>60))return toast('Enter 1–60 whole minutes');
-  if((RACE.on||RACE.finishedAt)&&!confirm('Replace the current clock and splits with a new race?'))return;
+  if((RACE.on||RACE.finishedAt)&&!confirmed)return confirmClockChange('Replace timer',()=>startGun(immediate,true));
   Object.assign(RACE,{epoch:Date.now()+(immediate?0:m*60000),on:true,started:false,finishedAt:null,splits:[]});
   CRS.activeMark=CRS.wpts.length?0:-1;
   closeModal('mTimer');
@@ -1802,8 +1798,9 @@ function syncGun(){
   RACE.epoch=now+Math.max(0,Math.round((RACE.epoch-now)/60000))*60000;
   closeModal('mTimer');tickGun();saveState();
 }
-function stopGun(){
-  if(!confirm('Reset the race clock and splits? Your course stays saved.'))return;
+function stopGun(confirmed=false){
+  if(!confirmed)return confirmClockChange(RACE.started?'Reset race':'Cancel countdown',()=>stopGun(true));
+  closeModal('mTimer');
   clearInterval(gunInt);gunInt=null;
   Object.assign(RACE,{on:false,epoch:null,started:false,finishedAt:null,splits:[]});
   CRS.activeMark=CRS.wpts.length?0:-1;
@@ -1934,7 +1931,7 @@ function onGPS(p){
     const d=haversine(NAV.pLat,NAV.pLon,lat,lon);
     const speed=d/dt*1.943844;
     if(NAV.gpsSpeedRaw==null&&speed<60)NAV.sog=kfS.update(d<3?0:speed);
-    if(NAV.gpsHeadingRaw==null&&d>=3)NAV.cog=brng(NAV.pLat,NAV.pLon,lat,lon);
+    if(NAV.gpsHeadingRaw==null)NAV.cog=d>=3?brng(NAV.pLat,NAV.pLon,lat,lon):null;
   }
   if(NAV.pLat==null||dt>=2){NAV.pLat=lat;NAV.pLon=lon;NAV.pT=t;}
   if(!NAV.headingAt||t-NAV.headingAt>10000)NAV.hdg=NAV.sog>0.5?NAV.cog:null;
@@ -1945,6 +1942,21 @@ function onGPS(p){
 
 // ── LOCALSTORAGE / ROUTE IMPORT-EXPORT ────────────────────
 const LS='tactician_v82';
+const prepFields=['pTWD','pTWS','pCurrSet','pCurrDrift','pLeeway','pTackSec','pGybeSec',
+  'pOscMean','pOscTWS','pOscAmp','pOscPeriod','pStartSegs','pStartAvoid','pStartLat','pStartLon'];
+function restoreBrief(saved){
+  if(!saved?.origin||!saved.windModel||!CRS.wpts.length)return;
+  const targets=CRS.wpts.map((mark,idx)=>({...mark,kind:'mark',idx}));
+  const finish=finishTarget(saved.finish);
+  if(finish)targets.push(finish);
+  const portfolio=trustCoreCoursePortfolio({origin:saved.origin,targets,windModel:saved.windModel,...trustCoreSettings()});
+  const result=planResultFromCoursePortfolio(portfolio);
+  if(!result)return;
+  PLAN.optFinish=saved.finish;
+  const bias=planStartBias(saved.windForBias.twd);
+  PLAN.result={...saved,result,bias};
+  renderPlanResult(result,bias,saved.windForBias.twd,[]);
+}
 function routePackage(){
   const srcs=WSRCS.filter(s=>s.id!=='openmeteo'&&s.id!=='manual');
   return {
@@ -1954,11 +1966,15 @@ function routePackage(){
     wind:{twd:WIND.twd,tws:WIND.tws,fetchedAt:WIND.fetchedAt,observedAt:WIND.observedAt,src:WIND.src},
     polar:{table:polarTable,angles:polarAngles},
     nav:{lat:NAV.lat,lon:NAV.lon,hdg:NAV.hdg,sog:NAV.sog,cog:NAV.cog},
+    prepInputs:Object.fromEntries(prepFields.map(id=>[id,G(id).value])),
+    brief:PLAN.result?{origin:PLAN.result.origin,windModel:PLAN.result.windModel,windForBias:PLAN.result.windForBias,
+      windMode:PLAN.result.windMode,finish:PLAN.optFinish}:null,
     settings:{windSrcIdx,dynSrcs:srcs,imuCal:IMU_CAL,mode:appMode,plan:{startMode:PLAN.startMode,start:PLAN.start,optStart:PLAN.optStart,startOpt:{segments:Number(G('pStartSegs')&&G('pStartSegs').value)||21,avoidPct:Number(G('pStartAvoid')&&G('pStartAvoid').value)||5},windMode:PLAN.windMode,oscPhase:PLAN.oscPhase,zones:PLAN.zones}}
   };
 }
 function applyRoutePackage(p,fromImport=false){
   if(!p)return false;
+  if(fromImport)invalidateBrief();
   const c=p.course||p;
   if(c.pinA!==undefined)CRS.pinA=c.pinA;if(c.pinB!==undefined)CRS.pinB=c.pinB;
   if(c.finA!==undefined)CRS.finA=c.finA;if(c.finB!==undefined)CRS.finB=c.finB;
@@ -1974,6 +1990,7 @@ function applyRoutePackage(p,fromImport=false){
   if(p.twd!=null)WIND.twd=p.twd;if(p.tws!=null)WIND.tws=p.tws;
   const pol=p.polar||{};if(pol.table){polarTable=pol.table;const angs=Object.keys(pol.table).map(Number).sort((a,b)=>a-b);buildPolarDOM(angs.map(a=>[a,...pol.table[a]]));}
   if(pol.angles)polarAngles=pol.angles;
+  for(const id of prepFields)if(p.prepInputs?.[id]!=null)G(id).value=p.prepInputs[id];
   const st=p.settings||{};
   if(st.dynSrcs&&st.dynSrcs.length){WSRCS.length=0;WSRCS.push({id:'openmeteo',name:'Open-Meteo',info:'NWP model · updates every fetch'});st.dynSrcs.forEach(s=>WSRCS.push(s));WSRCS.push({id:'manual',name:'Manual Entry',info:'Enter direction and speed below'});}
   if(st.windSrcIdx!=null)windSrcIdx=st.windSrcIdx;
@@ -1991,6 +2008,7 @@ function applyRoutePackage(p,fromImport=false){
       setPlanStartMode(PLAN.startMode||'mid');setPlanWindMode(PLAN.windMode||'fixed');setOscPhase(PLAN.oscPhase||'mid');renderPlanZones();
     },0);
   }
+  if(!fromImport&&p.brief)safeRun('restoreBrief',()=>restoreBrief(p.brief));
   renderWptList();renderWsrcList();dirty=true;refreshOptPath();return true;
 }
 function saveState(){if(practicing||COURSE_EDIT)return;try{localStorage.setItem(LS,JSON.stringify(routePackage()));}catch(e){}}
@@ -2424,7 +2442,7 @@ function updateStartUI(){
     G('tsBURN').textContent=(m.burn>=0?'+':'')+fmtT(m.burn);
     G('tsBURN').className='tsv '+(m.burn<0?'crit':m.burn<12?'warn':'ok');
     G('tsBurnSub').textContent=m.burn>=0?'early / kill':'late / build';
-  }else{G('tsBURN').textContent='NO TMR';G('tsBURN').className='tsv warn';G('tsBurnSub').textContent='start timer';}
+  }else{G('tsBURN').textContent=RACE.on?'—':'NO TMR';G('tsBURN').className='tsv warn';G('tsBurnSub').textContent=RACE.on?'no closing time':'start timer';}
 
   if(m){
     const d=m.distM<1000?Math.round(m.distM)+'m':(m.distM/1852).toFixed(2)+'nm';
@@ -2449,29 +2467,28 @@ function updateStartUI(){
   if(m&&m.distM>Math.max(1,NAV.gpsAcc)&&Number.isFinite(m.brgToStart)){
     G('ctsApp').textContent=Math.round(m.brgToStart)+'°';
     const at=G('ctsTApp');
-    const err=m.steerErr;
-    at.textContent=Number.isFinite(err)?(Math.abs(err)<4?'ON COURSE':(err>0?'TURN RIGHT ':'TURN LEFT ')+Math.abs(Math.round(err))+'°'):'TARGET';
-    at.className='cts-tack '+(!Number.isFinite(err)||Math.abs(err)<8?'stbd':'port');
-    G('ctsSApp').textContent=(m.target.label||'Start point')+' · '+m.approachSpd.toFixed(1)+'kt calc';
+    at.textContent='BEARING';
+    at.className='cts-tack none';
+    G('ctsSApp').textContent=m.target.label||'Start point';
   }else{G('ctsApp').textContent='---°';G('ctsTApp').textContent='--';G('ctsTApp').className='cts-tack none';G('ctsSApp').textContent=m?'within GPS accuracy':'set line/GPS';}
 
   // Right cell: post-start race heading to first waypoint — same idea as Race mode.
-  const ps=m&&m.post;
+  const ps=m?.post||(previewPlan()?startPostInstructionFromTarget(startTargetPoint()):null);
   if(ps){
     G('ctsPost').textContent=Math.round(ps.hdg)+'°';
     const pt=G('ctsTPost');
     if(ps.tack==='reach'){pt.textContent='REACH';pt.className='cts-tack none';}
     else{pt.textContent=`${ps.tack==='stbd'?'STBD':'PORT'} TACK`;pt.className='cts-tack '+(ps.tack==='stbd'?'stbd':'port');}
-    G('ctsSPost').textContent=`after gun · ${ps.spd.toFixed(1)}kt to Mark 1`;
+    G('ctsSPost').textContent=(previewPlan()?'PREP':'POST-GUN')+' · '+Math.round(ps.path[1].track)%360+'° track';
   }else{G('ctsPost').textContent='---°';G('ctsTPost').textContent='--';G('ctsTPost').className='cts-tack none';G('ctsSPost').textContent='set Mark 1 & wind';}
   if(m&&m.trust){
     if(m.trust.commandState==='NO RELIABLE SOLUTION'){
-      G('ctsApp').textContent='---°';G('ctsTApp').textContent='NO RELIABLE SOLUTION';G('ctsTApp').className='cts-tack none';
-      G('ctsSApp').textContent=m.trust.reasons[0]||'sensor input unavailable';
-      G('ctsPost').textContent='---°';G('ctsTPost').textContent='NO RELIABLE SOLUTION';G('ctsTPost').className='cts-tack none';
-      G('ctsSPost').textContent=m.trust.reasons[0]||'sensor input unavailable';
+      if(!previewPlan()){
+        G('ctsPost').textContent='---°';G('ctsTPost').textContent='NO RELIABLE SOLUTION';G('ctsTPost').className='cts-tack none';
+        G('ctsSPost').textContent=m.trust.reasons[0]||'sensor input unavailable';
+      }
     }else if(m.trust.commandState==='ESTIMATE'){
-      G('ctsSApp').textContent='ESTIMATE · '+G('ctsSApp').textContent;
+
       G('ctsSPost').textContent='ESTIMATE · '+G('ctsSPost').textContent;
     }
   }
@@ -2511,7 +2528,7 @@ function updateRaceUI(){
   G('rHDG').textContent=NAV.hdg!=null?Math.round(NAV.hdg)+'°':'---';
   G('rSOG').textContent=liveFix()?NAV.sog.toFixed(1):'—';
   G('rTWA').textContent=(WIND.twd!=null&&NAV.hdg!=null)?Math.abs(Math.round(angDiff(WIND.twd,NAV.hdg)))+'° '+(angDiff(WIND.twd,NAV.hdg)<0?'S':'P'):'---';
-  G('rVMG').textContent=tac?tac.bestVMG.toFixed(1):'--';
+  G('rVMG').textContent=optPath.meta?.avgVmg?.toFixed(1)??'--';
   // Wind badge
   G('wbSpd').textContent=WIND.tws!=null?Math.round(WIND.tws)+'kt':'--kt';
   G('wbDir').textContent=WIND.twd!=null?Math.round(WIND.twd)+'°':'---°';
@@ -2523,24 +2540,17 @@ function updateRaceUI(){
   else{te.textContent=`\u2192${tr.d}° RIGHT`;te.className='wb-trend hdr';}
   // Leg chip
   const lc=G('legChip'),tm=activeMark();
-  if(tac&&tm){
-    const d=distToMark(),meta=optPath&&optPath.meta;
-    const eta=meta&&meta.eta?' \u00b7 ETA '+fmtDur(meta.eta):'';
-    const man=meta?' \u00b7 '+(meta.tacks+meta.gybes)+'M':'';
-    const src=meta&&meta.source==='ga'?' \u00b7 GA':'';
-    // Show PRE-START when routing from line rather than GPS
-    const preStart=!!(RACE.on&&RACE.epoch&&Date.now()<RACE.epoch&&CRS.pinA&&CRS.pinB&&CRS.activeMark===0);
-    const originTag=preStart?' \u00b7 PRE-START':'';
-    lc.textContent='TO '+tm.label+' \u00b7 '+(d/1852).toFixed(2)+'nm \u00b7 '+tac.leg.toUpperCase()+eta+man+src+originTag;
-    lc.style.color=preStart?'var(--amber)':'var(--teal)';
+  const first=ACTIVE_RACE_SOLUTION?.coursePortfolio?.recommended?.first;
+  if(first&&tm){
+    lc.textContent='TO '+tm.label+' · '+first.distNm.toFixed(2)+' nm route · '+fmtDur(first.etaSec);
+    lc.style.color=RACE.started?'var(--teal)':'var(--amber)';
     lc.style.display='block';
-  }
-  else lc.style.display='none';
+  }else lc.style.display='none';
   updateModelPanel();
   // XTE
   const x=computeXTE(),xteM=x!=null?Math.round(Math.abs(x)):null;
   const xc=G('xteChip'),xv=G('xteVal');
-  if(xteM!=null){xv.textContent=xteM+'m '+(x>0?'R':'L');xv.className='xte-val'+(xteM>100?' crit':xteM>50?' warn':'');xc.style.display='block';}
+  if(RACE.started&&!RACE.finishedAt&&liveFix()&&xteM!=null){xv.textContent=xteM+'m '+(x>0?'R':'L');xv.className='xte-val'+(xteM>100?' crit':xteM>50?' warn':'');xc.style.display='block';}
   else xc.style.display='none';
   // Mark advance / manual round control (v08.51)
   updateRoundControl();
@@ -2557,8 +2567,10 @@ function drawLineChart(){
   if(!CRS.pinA||!CRS.pinB){hint.style.display='block';x.restore();return;}
   hint.style.display='none';
 
-  const m=liveFix()?startMetrics():null;
+  const target=startTargetPoint();
+  const m=liveFix()?startMetrics():previewPlan()?{target,post:startPostInstructionFromTarget(target)}:null;
   const pts=[CRS.pinA,CRS.pinB];
+  if(m?.post)pts.push(...m.post.path);
   if(m&&m.target)pts.push(m.target);
   if(NAV.lat!=null)pts.push({lat:NAV.lat,lon:NAV.lon});
   if(CRS.wpts[0])pts.push(CRS.wpts[0]);
@@ -2613,7 +2625,7 @@ function drawLineChart(){
   }
 
   // boat to target line and boat glyph
-  if(m&&NAV.lat!=null){
+  if(m&&liveFix()){
     const bp=pp(NAV.lat,NAV.lon),st=pp(m.target.lat,m.target.lon);
     x.strokeStyle=m.burn<0?'rgba(232,64,64,0.8)':m.burn<12?'rgba(245,166,35,0.8)':'rgba(0,212,170,0.75)';
     x.lineWidth=3;x.setLineDash([5,5]);x.beginPath();x.moveTo(bp.x,bp.y);x.lineTo(st.x,st.y);x.stroke();x.setLineDash([]);
@@ -2695,8 +2707,9 @@ function renderChartCore(){
   const tac=tactics();
   const tmk=activeMark()||(CRS.wpts[0]??null);
   // Wind corridor
-  if(WIND.twd!=null&&tmk){
-    const mk=pp(tmk.lat,tmk.lon),rad=(WIND.twd+180)*Math.PI/180,len=Math.max(W,H)*0.65,hw=44;
+  const chartWind=optPath[1]?.windFrom??WIND.twd;
+  if(chartWind!=null&&tmk){
+    const mk=pp(tmk.lat,tmk.lon),rad=(chartWind+180)*Math.PI/180,len=Math.max(W,H)*0.65,hw=44;
     const px=Math.cos(rad),py=-Math.sin(rad),ox=-py,oy=px;
     ctxM.save();const g=ctxM.createLinearGradient(mk.x,mk.y,mk.x+px*len,mk.y+py*len);
     g.addColorStop(0,'rgba(0,212,170,0.05)');g.addColorStop(1,'rgba(0,212,170,0)');
@@ -2706,7 +2719,7 @@ function renderChartCore(){
     ctxM.closePath();ctxM.fill();ctxM.restore();
   }
   // Laylines
-  if(tac&&tac.leg==='upwind'&&tmk){
+  if(!previewPlan()&&tac&&tac.leg==='upwind'&&tmk){
     const mk=pp(tmk.lat,tmk.lon),len=Math.max(W,H)*1.6;
     ctxM.setLineDash([4,6]);ctxM.lineWidth=1.5;
     ctxM.strokeStyle='rgba(61,220,132,0.2)';const sR=tac.layS*Math.PI/180;
@@ -2716,8 +2729,8 @@ function renderChartCore(){
     ctxM.setLineDash([]);
   }
   // ── FULL COURSE OVERVIEW LINE ──
-  // Draw: start midpoint → mark1 → mark2 → ... → finish
-  {
+  // Show the straight course outline only until a sailing route exists.
+  if(!optPath.length){
     const coursePts=[];
     if(CRS.pinA&&CRS.pinB)coursePts.push({lat:(CRS.pinA.lat+CRS.pinB.lat)/2,lon:(CRS.pinA.lon+CRS.pinB.lon)/2,type:'start'});
     CRS.wpts.forEach((w,i)=>coursePts.push({lat:w.lat,lon:w.lon,type:'wpt',idx:i}));
@@ -2938,7 +2951,7 @@ function saveEditMark(){
   else if(type==='finA')CRS.finA={lat,lon};
   else if(type==='finB')CRS.finB={lat,lon};
   else if(type==='wpt'){CRS.wpts[idx].lat=lat;CRS.wpts[idx].lon=lon;CRS.wpts[idx].rounding=G('editRnd').value;}
-  closeEdit();saveState();dirty=true;refreshOptPath();
+  closeEdit();invalidateBrief();saveState();dirty=true;refreshOptPath();
   toast('Mark updated');
 }
 
@@ -2947,6 +2960,10 @@ function G(id){return document.getElementById(id)}
 function pill(id,s){G(id).className='pill'+(s?' '+s:'')}
 function toast(msg){const t=G('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600)}
 function openModal(id){
+  if(id==='mTimer'){
+    G('cancelClock').hidden=!RACE.on&&!RACE.finishedAt;
+    G('cancelClock').textContent=RACE.started?'Reset race':'Cancel countdown';
+  }
   if(mapPlacement)cancelMapPlacement();
   if(id==='mWind')renderWsrcList();
   if(id==='mCourse')beginCourseEdit();
@@ -3161,6 +3178,7 @@ let planStartTapArmed=false;
 
 // ── WIND MODE UI ──────────────────────────────────────────────────
 function setPlanWindMode(m){
+  if(m!==PLAN.windMode)prepEdited();
   PLAN.windMode=m;
   ['fixed','fetch','osc','zones'].forEach(k=>{
     G('wm-'+k).classList.toggle('on',k===m);
@@ -3174,6 +3192,7 @@ function setPlanWindMode(m){
 }
 
 function setOscPhase(p){
+  if(p!==PLAN.oscPhase)prepEdited();
   PLAN.oscPhase=p;
   ['mid','lift','head'].forEach(k=>G('oph-'+k).classList.toggle('on',k===p));
 }
@@ -3181,6 +3200,7 @@ function setOscPhase(p){
 
 // ── PLAN START POSITION UI ─────────────────────────────────────────
 function setPlanStartMode(m){
+  if(m!==PLAN.startMode)prepEdited();
   PLAN.startMode=m;
   ['mid','pinA','pinB','gps','optimized'].forEach(k=>{const el=G('ps-'+k);if(el)el.classList.toggle('on',k===m);});
   const lab=G('planStartLabel');
@@ -3211,7 +3231,7 @@ function clearPlanStart(){
 function planStartPoint(){
   if(PLAN.startMode==='pinA'&&CRS.pinA) return {lat:CRS.pinA.lat,lon:CRS.pinA.lon,label:'Pin A'};
   if(PLAN.startMode==='pinB'&&CRS.pinB) return {lat:CRS.pinB.lat,lon:CRS.pinB.lon,label:'Pin B'};
-  if(PLAN.startMode==='gps'&&NAV.lat!=null&&NAV.lon!=null) return {lat:NAV.lat,lon:NAV.lon,label:'GPS'};
+  if(PLAN.startMode==='gps'&&liveFix()) return {lat:NAV.lat,lon:NAV.lon,label:'GPS'};
   if(PLAN.startMode==='optimized'&&PLAN.optStart&&PLAN.optStart.lat!=null) return {lat:PLAN.optStart.lat,lon:PLAN.optStart.lon,label:PLAN.optStart.label||('Optimized '+Math.round((PLAN.optStart.frac||0)*100)+'%')};
   if(PLAN.startMode==='custom'){
     const lat=parseFloat(G('pStartLat')&&G('pStartLat').value), lon=parseFloat(G('pStartLon')&&G('pStartLon').value);
@@ -3238,10 +3258,11 @@ function updatePlanFetchStatus(){
 
 // ── WIND ZONES ────────────────────────────────────────────────────
 function addWindZone(){
+  prepEdited();
   PLAN.zones.push({distUpwindNm:0.5,halfWidthNm:0.3,twd:WIND.twd||215,tws:WIND.tws||12});
   renderPlanZones();
 }
-function removeWindZone(i){PLAN.zones.splice(i,1);renderPlanZones();}
+function removeWindZone(i){prepEdited();PLAN.zones.splice(i,1);renderPlanZones();}
 function renderPlanZones(){
   const el=G('planZoneList');el.innerHTML='';
   PLAN.zones.forEach((z,i)=>{
@@ -3596,20 +3617,7 @@ function planStartBias(twd){
   const bP=(B.x-mid.x)*up.x+(B.y-mid.y)*up.y;
   const fav = aP>=bP ? 'A' : 'B';
   const biasM = Math.abs(aP-bP);
-  // Convert to seconds: bias in meters / approach speed
-  const approachSpd = pBSP ? (()=>{
-    const approachTWA = Math.abs(angDiff(twd, brng(CRS.pinA.lat,CRS.pinA.lon,CRS.pinB.lat,CRS.pinB.lon)+90));
-    return Math.max(1, pBSP(approachTWA, WIND.tws||10));
-  })() : 4;
-  const biasSec = biasM / (approachSpd * 0.514444);
-  const approachHdg = brng(
-    fav==='A'?CRS.pinB.lat:CRS.pinA.lat,
-    fav==='A'?CRS.pinB.lon:CRS.pinA.lon,
-    fav==='A'?CRS.pinA.lat:CRS.pinB.lat,
-    fav==='A'?CRS.pinA.lon:CRS.pinB.lon
-  );
-  const approachTack = angDiff(twd, approachHdg) < 0 ? 'STBD TACK' : 'PORT TACK';
-  return {fav, biasM, biasSec, lineLen, approachTack};
+  return {fav:biasM<1?'EVEN':fav,biasM,lineLen};
 }
 
 // ── BUILD NARRATIVE ───────────────────────────────────────────────
@@ -3622,9 +3630,8 @@ function buildNarrative(planResult, bias, twd){
   if(PLAN.result&&PLAN.result.optFinish){lines.push(renderFinishOptSummary(PLAN.result.optFinish));}
 
   if(bias){
-    const blStr = bias.biasSec<2 ? 'even line' :
-      (bias.fav==='A'?'Pin A':'Pin B (RC)')+' favored by '+Math.round(bias.biasSec)+'s';
-    lines.push('<b>Start:</b> '+blStr+'. Approach on '+bias.approachTack.toLowerCase()+'.');
+    const origin=planResult.legs[0].path[0];
+    lines.push('<b>Planned start</b> · '+origin.label+' · '+Math.round(twd)+'°T wind. Line bias excludes current and traffic.');
   }
 
   legs.forEach((leg,i)=>{
@@ -3636,16 +3643,13 @@ function buildNarrative(planResult, bias, twd){
                    leg.tacks===1 ? 'one tack' :
                    leg.gybes===1 ? 'one gybe' :
                    leg.maneuvers+' maneuvers';
-    const hdgStr = Math.round(leg.optHdg)+'°';
+    const hdgStr = Math.round(leg.optHdg)+'°T · track '+Math.round(leg.track)%360+'°T';
     let line = '<b>Leg '+legNum+' → '+leg.label+':</b> ';
     if(leg.legType==='upwind'){
       line += 'Beat '+leg.distNm.toFixed(2)+'nm. Lead on <b>'+startSideName+' tack</b> ('+hdgStr+'), '+manStr+'.';
       if(leg.maneuvers>0){
-        // Compute the return tack heading for the narrative
-        const otherSide = startSide==='stbd'?'port':'stbd';
-        const twaSigned = startSide==='stbd'?1:-1;
-        const twa=Math.abs(angDiff(leg.wind.twd, leg.optHdg));
-        const returnHdg = Math.round(normA(leg.wind.twd + twaSigned*twa));
+        const otherSide = startSide==='stbd'?'port':'starboard';
+        const returnHdg = Math.round(leg.returnHdg);
         line += ' Return on '+otherSide+' tack ('+returnHdg+'°).';
       }
       line += ' VMG '+leg.vmgKt.toFixed(1)+'kt.';
@@ -3656,6 +3660,7 @@ function buildNarrative(planResult, bias, twd){
       line += 'Reach '+leg.distNm.toFixed(2)+'nm. Steer <b>'+hdgStr+'</b> direct. '+leg.bsp.toFixed(1)+'kt BSP.';
     }
     if(leg.isOscExpected) line += ' <span style="color:var(--amber)">[osc avg]</span>';
+    if(leg.gybes)line+=' After gybe '+Math.round(leg.returnHdg)+'°T.';
     lines.push(line);
   });
 
@@ -3673,7 +3678,7 @@ function buildCourseSVG(planResult, twd){
   const allPts = [];
   if(CRS.pinA) allPts.push(CRS.pinA);
   if(CRS.pinB) allPts.push(CRS.pinB);
-  const planSt = planStartPoint();
+  const planSt = planResult.legs[0].path[0];
   if(planSt) allPts.push(planSt);
   planResult.legs.forEach(leg=>{
     leg.path.forEach(pt=>allPts.push(pt));
@@ -3690,14 +3695,12 @@ function buildCourseSVG(planResult, twd){
   const pad=0.0012;
   const spanLat=Math.max(maxLat-minLat,0.004)+pad*2;
   const spanLon=Math.max(maxLon-minLon,0.004)+pad*2;
-  const W=240,H=Math.round(W*spanLat/spanLon);
-  const sx=W/spanLon, sy=H/spanLat;
-
+  const cosLat=Math.max(.05,Math.cos((maxLat+minLat)*Math.PI/360));
+  const W=240,H=Math.max(144,Math.min(320,Math.round(W*spanLat/(spanLon*cosLat))));
+  const scale=Math.min((W-24)/(spanLon*cosLat),(H-24)/spanLat);
   function toSVG(lat,lon){
-    return {
-      x: (lon - (minLon-pad)) * sx,
-      y: H - (lat - (minLat-pad)) * sy
-    };
+    return {x:W/2+(lon-(minLon+maxLon)/2)*cosLat*scale,
+            y:H/2-(lat-(minLat+maxLat)/2)*scale};
   }
 
   let svgParts = [];
@@ -3759,7 +3762,7 @@ function buildCourseSVG(planResult, twd){
   }
 
   // Plan start position marker
-  const pst = planStartPoint();
+  const pst = planSt;
   if(pst&&pst.lat!=null){
     const ps=toSVG(pst.lat,pst.lon);
     svgParts.push(`<circle cx="${ps.x.toFixed(1)}" cy="${ps.y.toFixed(1)}" r="7" fill="#cce0f0" stroke="#03080f" stroke-width="1.5"/>`);
@@ -3819,16 +3822,7 @@ function projectedLinePointFor(lat,lon){
   return pt;
 }
 function raceStartLineOrigin(){
-  // Prefer the optimized legal start if Plan OPT has been run. Otherwise use the
-  // skipper's current fore/aft position projected onto the line, clamped between pins.
-  if(typeof PLAN!=='undefined' && PLAN.startMode==='optimized' && PLAN.optStart && PLAN.optStart.lat!=null){
-    return {lat:PLAN.optStart.lat,lon:PLAN.optStart.lon,label:PLAN.optStart.label||'Optimized start'};
-  }
-  if(NAV.lat!=null&&NAV.lon!=null){
-    const p=projectedLinePointFor(NAV.lat,NAV.lon);
-    if(p)return p;
-  }
-  return linePointAt(0.5);
+  return startTargetPoint();
 }
 function optimizePlanStart(currSet,currDrift,leeway,tackSec,gybeSec){
   if(!CRS.pinA||!CRS.pinB)return null;
@@ -3904,7 +3898,7 @@ function runPlanAnalysis(){
   // Gather inputs
   const currSet=parseFloat(G('pCurrSet').value);
   const currDrift=parseFloat(G('pCurrDrift').value)||0;
-  const leeway=parseFloat(G('pLeeway').value)||3;
+  const leeway=trustCoreSettings().leewayDegrees;
   const tackSec=parseFloat(G('pTackSec').value)||20;
   const gybeSec=parseFloat(G('pGybeSec').value)||12;
 
@@ -3924,13 +3918,15 @@ function runPlanAnalysis(){
   }
 
   // Validate wind
-  if(PLAN.windMode==='fetch'&&(WIND.twd==null||WIND.tws==null)){
+  if(PLAN.windMode==='fetch'&&(WIND.twd==null||!WIND.tws||isWindStale()||WIND.src?.startsWith('PLAN-'))){
     showPlanMsg('No wind data — fetch wind first', 'err');
     return;
   }
 
   // Position note
   const pStart=planStartPoint();
+  if(PLAN.startMode==='gps'&&!liveFix())return showPlanMsg('GPS start needs a current fix','err');
+  if(!pStart)return showPlanMsg('Set a start line or select a start position','err');
   if(pStart) warns.push('Plan start position: '+pStart.label);
   else warns.push('No plan start available — set start line, GPS, or custom start');
 
@@ -3943,7 +3939,8 @@ function runPlanAnalysis(){
   // Defer to allow UI update
   setTimeout(()=>{
     try{
-      const windForBias = planWindAt(0,0,0);
+      invalidateBrief();
+      const windForBias = planWindAt(pStart.lat,pStart.lon,0);
       const bias = planStartBias(windForBias.twd);
       let optStart=null;
       if(PLAN.startMode==='optimized'){
@@ -3981,7 +3978,13 @@ function runPlanAnalysis(){
         return;
       }
 
-      PLAN.result = {result, bias, windForBias, optStart, optFinish};
+      const origin={...result.legs[0].path[0]};
+      PLAN.result={result,bias,windForBias,origin,optStart,optFinish,windMode:PLAN.windMode,windModel:trustCorePlanWindModel()};
+      PLAN.selectedLeg=null;
+      if(!RACE.started)CRS.activeMark=0;
+      computeActiveRaceSolution('plan-unified',false,true);
+      dirty=true;
+      saveState();
 
       // Render results
       renderPlanResult(result, bias, windForBias.twd, warns);
@@ -4051,8 +4054,8 @@ function renderPlanResult(result, bias, twd, warns){
   // Favored end
   if(bias){
     G('bFavEnd').textContent=bias.fav;
-    G('bFavBias').textContent=bias.biasSec<1?'Even line':'+'+Math.round(bias.biasSec)+'s';
-    G('bFavTack').textContent=bias.approachTack;
+    G('bFavBias').textContent=bias.fav==='EVEN'?'Even line':Math.round(bias.biasM)+' m farther upwind';
+    G('bFavTack').textContent='Selected start · '+result.legs[0].path[0].label;
   } else {
     G('bFavEnd').textContent='--';
     G('bFavBias').textContent='No start line';
@@ -4099,7 +4102,7 @@ function sharePlanBrief(){
   const twd=windForBias.twd, tws=windForBias.tws;
   let txt='RACE BRIEF\n';
   txt+='Wind: '+Math.round(twd)+'° @ '+tws.toFixed(1)+'kt\n';
-  if(bias) txt+='Start: Pin '+bias.fav+' favored +'+Math.round(bias.biasSec)+'s · '+bias.approachTack+'\n';
+  if(bias) txt+='Start '+PLAN.result.origin.label+' · Wind bias '+bias.fav+' '+Math.round(bias.biasM)+' m\n';
   result.legs.forEach(leg=>{
     txt+=`Leg→${leg.label}: ${leg.legType.toUpperCase()} ${leg.distNm.toFixed(2)}nm  HDG ${Math.round(leg.optHdg)}°  VMG ${leg.vmgKt.toFixed(1)}kt  ${leg.maneuvers}M  ${fmtDur(leg.etaSec)}\n`;
   });
@@ -4145,7 +4148,7 @@ const REPLAN_STATE={lastAt:0,lastReason:'none',lastTwd:null,lastTws:null,windShi
 function activeSolutionTargets(){return courseTargets();}
 function activeSolutionOrigin(preferPlanStart=false){
   const gunGone = RACE.started || (raceIsStarted&&raceIsStarted());
-  const preGunFirstLeg = CRS.activeMark===0 && CRS.pinA && CRS.pinB && !gunGone;
+  const preGunFirstLeg = CRS.activeMark===0 && (previewPlan()||CRS.pinA&&CRS.pinB) && !gunGone;
   if(preGunFirstLeg){
     const p = (typeof raceStartLineOrigin==='function') ? raceStartLineOrigin() : (typeof planStartPoint==='function'?planStartPoint():null);
     if(p) return {...p,mode:'prestart-line'};
@@ -4219,38 +4222,37 @@ function computeActiveRaceSolution(reason='manual', preferPlanStart=false, force
     if(COURSE_EDIT)return ACTIVE_RACE_SOLUTION;
     const origin = activeSolutionOrigin(preferPlanStart);
     const targets = activeSolutionTargets();
-    if(!origin||!targets.length||WIND.twd==null){
+    const brief=previewPlan();
+    if(!origin||!targets.length||RACE.finishedAt||(!brief&&(WIND.twd==null||!WIND.tws||WIND.src?.startsWith('PLAN-')))){
       ACTIVE_RACE_SOLUTION=null; optPath=[]; return null;
     }
-    const key = solutionKeyFor(origin,targets);
     const hardKey = solutionHardKeyFor(targets);
+    if(brief&&!force&&ACTIVE_RACE_SOLUTION?.coursePortfolio===brief.result.coursePortfolio)return ACTIVE_RACE_SOLUTION;
     const gate = shouldReplanActiveSolution(origin,targets,reason,force);
     if(!gate.yes && ACTIVE_RACE_SOLUTION){
       ACTIVE_RACE_SOLUTION.lastReplanDecision=gate.reason;
       optPath=ACTIVE_RACE_SOLUTION.path||[];
       return ACTIVE_RACE_SOLUTION;
     }
-    ACTIVE_SOLUTION_LAST_KEY=key;
+    ACTIVE_SOLUTION_LAST_KEY=solutionKeyFor(origin,targets);
     ACTIVE_SOLUTION_LAST_HARD_KEY=hardKey;
 
     // Holistic remaining-course solve from the current origin. This intentionally
     // uses the same full-course portfolio layer that Race draws, so the first
     // steering command is selected because it optimizes the remaining course,
     // not just the next waypoint.
-    const cp = computeCoursePortfolio(origin.lat,origin.lon);
+    // Prior to the gun the brief is the route. Do not re-solve a similar
+    // problem from a new projection or a different observation.
+    const cp = brief?brief.result.coursePortfolio:computeCoursePortfolio(origin.lat,origin.lon);
     const rec = cp && cp.recommended;
-    if(!rec || !rec.path || rec.path.length<2){
-      const first=targets[0];
-      const pf=computeRoutePortfolio(origin.lat,origin.lon,first.lat,first.lon);
-      const best=pf && (pf.recommended || ((pf.all||[])[0]));
-      if(!best){ACTIVE_RACE_SOLUTION=null; optPath=[]; return null;}
-      optPath=best.path;
-      routePortfolio=pf; coursePortfolio=null;
-    }else{
-      optPath=rec.path;
-      coursePortfolio=cp;
-      routePortfolio=cp.firstPF || routePortfolio;
+    if(!rec?.path||rec.path.length<2){
+      // A next-mark-only fallback could violate the following rounding.
+      ACTIVE_RACE_SOLUTION=null;optPath=[];coursePortfolio=null;return null;
     }
+    optPath=rec.path.slice();
+    optPath.meta={...rec.path.meta};
+    coursePortfolio=cp;
+    routePortfolio=cp.firstPF;
     if(!optPath.meta) optPath.meta={};
     const id=++ACTIVE_SOLUTION_SEQ;
     optPath.meta.solutionId=id;
@@ -4259,15 +4261,14 @@ function computeActiveRaceSolution(reason='manual', preferPlanStart=false, force
     optPath.meta.remainingTargets=targets.length;
     optPath.meta.generatedAt=Date.now();
 
-    const a=optPath[0], b=optPath[1], z=optPath[optPath.length-1];
-    const hdg=brng(a.lat,a.lon,b.lat,b.lon);
-    const whole=brng(a.lat,a.lon,z.lat,z.lon);
-    const leg=optPath.meta.leg || classifyLeg(whole);
-    const side=leg==='reach'?'reach':tackFromCourse(hdg);
+    const b=optPath[1];
+    const hdg=b.helm;
+    const leg=optPath.meta.leg;
+    const side=b.boardSide;
     ACTIVE_RACE_SOLUTION={
       id, reason, origin, targets, path:optPath,
       generatedAt:Date.now(), coursePortfolio, routePortfolio,
-      windSnapshot:{twd:WIND.twd,tws:WIND.tws},
+      windSnapshot:brief?{...brief.windForBias}:{twd:WIND.twd,tws:WIND.tws},
       replan:true,replanReason:reason||'manual',lastReplanDecision:'created',
       firstCommand:{hdg,side,leg,vmg:Number.isFinite(optPath.meta.avgVmg)?optPath.meta.avgVmg:null},
       totalEtaSec:(coursePortfolio&&coursePortfolio.recommended&&coursePortfolio.recommended.totalEtaSec)||optPath.meta.courseEta||optPath.meta.eta||null,
@@ -4295,15 +4296,14 @@ routeFirstInstruction = function(){
   if((!ACTIVE_RACE_SOLUTION || ACTIVE_RACE_SOLUTION.path!==optPath) && optPath&&optPath.length>=2){
     // keep legacy paths readable if a temporary fallback produced optPath
   }
-  if(!optPath||optPath.length<2||WIND.twd===null)return null;
+  if(!optPath||optPath.length<2)return null;
   const a=optPath[0],b=optPath[1],z=optPath[optPath.length-1];
-  const hdg=brng(a.lat,a.lon,b.lat,b.lon);
+  const hdg=b.helm;
   const meta=optPath.meta||{};
   const whole=brng(a.lat,a.lon,z.lat,z.lon);
   const leg=meta.leg||classifyLeg(whole);
-  const side=leg==='reach'?'reach':tackFromCourse(hdg);
-  let action=leg==='downwind'?'GYBE ROUTE':leg==='upwind'?'TACK ROUTE':'REACH';
-  if(meta.course) action='COURSE ROUTE';
+  const side=b.boardSide;
+  const action=b.type==='tack'?'TO TACK':b.type==='gybe'?'TO GYBE':'DIRECT';
   const vmg=Number.isFinite(meta.avgVmg)?meta.avgVmg:null;
   return{hdg,side,leg,action,vmg,meta,solution:ACTIVE_RACE_SOLUTION};
 };
@@ -4349,8 +4349,8 @@ function buildCourseDirections(maxRows=3){
     const a=path[i],b=path[i+1];
     const d=haversine(a.lat,a.lon,b.lat,b.lon);
     if(d<5)continue;
-    const hdg=brng(a.lat,a.lon,b.lat,b.lon);
-    const side=sideFromHdg(hdg);
+    const hdg=b.helm??brng(a.lat,a.lon,b.lat,b.lon);
+    const side=b.boardSide??sideFromHdg(hdg);
     let label='LEG '+(i+1);
     if(i===0)label='NOW';
     else if(b.type==='mark')label='MARK';
@@ -4399,18 +4399,6 @@ function telemetrySchemaV2(){return telemetrySchemaV3();}
 // Race mode. The old planLeg math remains in the file for rollback/reference,
 // but planFullCourse is overridden here so Plan and Race share the same solver.
 // ══════════════════════════════════════════════════════════════════
-function planWindSnapshot(){
-  // Use the Plan wind controls as the shared wind snapshot for a plan run.
-  // Race will see the same WIND values after Analyze so visual routes match.
-  const w = (typeof planWindAt==='function') ? planWindAt(0,0,0) : {twd:WIND.twd??215,tws:WIND.tws??10};
-  return {twd: Number.isFinite(Number(w.twd))?Number(w.twd):215, tws: Number.isFinite(Number(w.tws))?Number(w.tws):10};
-}
-function applyPlanWindToGlobal(){
-  if(WIND.src&&!WIND.src.startsWith('PLAN-'))return;
-  const w=planWindSnapshot();
-  WIND.twd=w.twd; WIND.tws=w.tws; WIND.fetchedAt=Date.now(); WIND.observedAt=Date.now(); WIND.src='PLAN-'+(PLAN.windMode||'fixed').toUpperCase();
-  return w;
-}
 function planResultFromCoursePortfolio(cp){
   if(!cp||!cp.recommended||!Array.isArray(cp.recommended.legs))return null;
   const legs=[];
@@ -4419,13 +4407,13 @@ function planResultFromCoursePortfolio(cp){
     const sc=cl.score; if(!sc||!sc.path||sc.path.length<2)return;
     const path=sc.path;
     const a=path[0], b=path[1], z=path[path.length-1];
-    const optHdg=brng(a.lat,a.lon,b.lat,b.lon);
+    const optHdg=b.helm;
     const whole=brng(a.lat,a.lon,z.lat,z.lon);
     const mode=(sc.mode || (path.meta&&path.meta.mode) || (path.meta&&path.meta.leg) || classifyLeg(whole));
     let legType='reach';
     if(mode==='fetch'||mode==='tack'||mode==='upwind') legType='upwind';
     else if(mode==='run'||mode==='gybe'||mode==='downwind') legType='downwind';
-    else legType=classifyLeg(whole);
+    else legType='reach';
     const tws=sc.wind&&Number.isFinite(sc.wind.speed)?sc.wind.speed:(WIND.tws??10);
     const twd=sc.wind&&Number.isFinite(sc.wind.direction)?sc.wind.direction:(WIND.twd??215);
     const bsp=pBSP ? pBSP(Math.abs(angDiff(twd,optHdg)),tws) : 0;
@@ -4445,7 +4433,7 @@ function planResultFromCoursePortfolio(cp){
       gybes: Number(sc.gybeCount)||0,
       etaSec: eta,
       wind:{twd,tws},
-      startSide: sideFromHdg ? sideFromHdg(optHdg) : tackFromCourse(optHdg),
+      startSide:b.boardSide,track:b.track,returnHdg:z.helm,
       source:'ACTIVE_CORE'
     });
   });
@@ -4460,7 +4448,6 @@ function unifiedPlanFullCourse(currSet, currDrift, leeway, tackSec, gybeSec, ove
   if(finish&&targets.length)targets.push(finish);
   if(!targets.length)return null;
   const windModel=trustCorePlanWindModel();
-  applyPlanWindToGlobal();
   const cp=trustCoreCoursePortfolio({
     origin:start,targets,windModel,
     currentSetDegrees:Number(currSet)||0,
@@ -4492,10 +4479,11 @@ function trustCoreSettings(){
   };
 }
 function currentRecommendationTrust(){
+  if(appMode==='race'&&previewPlan())return {level:'estimated',commandState:'ESTIMATE',reasons:[]};
   const now=Date.now();
   const gpsAt=NAV.gpsAt;
   const headingAt=NAV.headingAt||(WIND.src==='Demo'?now:null);
-  const windAtMs=WIND.src?.startsWith('PLAN-')&&RACE.started?null:WIND.observedAt||WIND.fetchedAt;
+  const windAtMs=WIND.src?.startsWith('PLAN-')?null:WIND.observedAt||WIND.fetchedAt;
   const result=TacticianCore.recommendationConfidence({
     gpsAccuracyMeters:gpsAt?NAV.gpsAcc:null,
     gpsAgeSeconds:gpsAt?(now-gpsAt)/1000:NaN,
@@ -4533,7 +4521,7 @@ function trustCorePlanWindModel(){
 function trustCoreMode(candidate){
   if(candidate.type==='tack'||candidate.type==='gybe')return candidate.type;
   const wind=candidate.wind||{direction:WIND.twd};
-  const twa=Math.abs(angDiff(wind.direction,pathFirstHeading(candidate.path)));
+  const twa=Math.abs(angDiff(wind.direction,candidate.firstHeading));
   return twa<70?'fetch':twa>110?'run':'reach';
 }
 function trustCoreScore(candidate){
@@ -4541,7 +4529,15 @@ function trustCoreScore(candidate){
   const mode=trustCoreMode(candidate);
   const tackCount=candidate.type==='tack'?1:0;
   const gybeCount=candidate.type==='gybe'?1:0;
-  const path=candidate.path.map(point=>({...point}));
+  // Each endpoint carries the heading to sail TO it and predicted ground track.
+  const path=candidate.path.map((point,i)=>{
+    if(!i)return {...point};
+    const helm=i===1?candidate.firstHeading:candidate.lastHeading;
+    const track=i===1?candidate.firstCourse:candidate.lastCourse;
+    const windFrom=candidate.wind?.direction??WIND.twd;
+    const boardSide=TacticianCore.tackSide(helm,windFrom)||'reach';
+    return {...point,helm,track,boardSide,windFrom};
+  });
   const rh=haversine(path[0].lat,path[0].lon,path[path.length-1].lat,path[path.length-1].lon);
   const avgVmg=rh/(candidate.etaSeconds||1)/0.514444;
   const score={
@@ -4588,7 +4584,7 @@ function trustCoreCoursePortfolio({origin,targets,windModel,currentSetDegrees,cu
     const score=trustCoreScore(candidate);
     return {label:targets[i].label||String(i+1),score,path:score.path,planner:'trust-core'};
   });
-  const fullPath=solution.path.map(point=>({...point}));
+  const fullPath=legs.flatMap((leg,i)=>leg.path.slice(i?1:0));
   const first=legs[0].score;
   fullPath.meta={...first.path.meta,planner:'trust-core',course:true,courseEta:solution.totalEtaSeconds,
     engineVersion:solution.engineVersion,inputSummary:solution.inputSummary,
@@ -4603,21 +4599,31 @@ computeCoursePortfolio = function(fLat,fLon){
   const targets=courseTargets();
   if(!targets.length)return null;
   const settings=trustCoreSettings();
-  const cp=trustCoreCoursePortfolio({origin:{lat:fLat,lon:fLon},targets,windModel:trustCoreRaceWindModel(),beamWidth:12,...settings});
+  const cp=trustCoreCoursePortfolio({origin:{lat:fLat,lon:fLon},targets,windModel:trustCoreRaceWindModel(),...settings});
   if(cp){coursePortfolio=cp;routePortfolio=cp.firstPF;}
   return cp;
 };
 
-// Make Analyze publish the same wind snapshot and then force Race to rebuild
-// from the same legal/optimized start solution. This is what makes Plan and
-// pre-gun Race draw the same strategic route when their origin/targets match.
-const _runPlanAnalysis_v0845 = runPlanAnalysis;
-runPlanAnalysis = function(){
-  applyPlanWindToGlobal();
-  const ret=_runPlanAnalysis_v0845.apply(this,arguments);
-  setTimeout(()=>{computeActiveRaceSolution('plan-unified',true,true);dirty=true;},180);
-  return ret;
-};
+// Invalidate an edited scenario before any new recommendation can be shown.
+function invalidateBrief(){
+  PLAN.result=null;
+  PLAN.optStart=null;
+  PLAN.optFinish=null;
+  PLAN.selectedLeg=null;
+  G('planResult').classList.remove('vis');
+  ACTIVE_RACE_SOLUTION=null;
+  optPath=[];
+  dirty=true;
+}
+function prepEdited(){
+  if(PLAN.result)showPlanMsg('Settings changed · analyze again for an updated preview','warn');
+  invalidateBrief();
+  clearTimeout(prepEdited.timer);
+  prepEdited.timer=setTimeout(()=>{refreshOptPath();saveState();},200);
+}
+G('modePlan').addEventListener('input',e=>{
+  if(e.target.matches('input,select'))prepEdited();
+});
 
 // ── INIT ──────────────────────────────────────────────────
 G('polarPreset').value='hobie18';loadPolarPreset();commitPolar(false);

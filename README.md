@@ -62,3 +62,20 @@ traffic or right-of-way checks. Verify on the boat before relying on the display
 Run the browser regression from the repository root with Python Playwright and
 Chromium installed via `python scripts/race-day-smoke.py`. Set CHROMIUM to a
 local browser executable if needed.
+
+## From the brief to the helm
+
+Analyze freezes the chosen start, model wind, finish and ordered boards for
+the pre-gun preview. GPS and custom starts are scenarios and may be off the
+line. Verify the intended crossing yourself. Wind bias measures upwind distance
+between ends. The selected start can differ from the wind-favored end.
+
+HDG is the modeled true heading to steer. TRACK is the expected course over
+ground with current and leeway. The start target bearing is geometric. The
+timer shows estimated time to the selected point only while closing on it.
+No crossing, acceleration, traffic or right-of-way prediction is implied.
+
+At the gun, routing switches to GPS and observed wind. Marks and finish remain
+fixed. Use PREP to review the original course. Course and model edits invalidate
+the preview. Run `python scripts/routing-smoke.py` for the six start scenarios,
+cross-current heading, reload, timer cancellation and live handoff tests.

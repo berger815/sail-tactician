@@ -74,6 +74,7 @@ getBounds=function(){
   const pts=[];
   if(CRS.pinA)pts.push(CRS.pinA);if(CRS.pinB)pts.push(CRS.pinB);
   CRS.wpts.forEach(w=>pts.push(w));if(CRS.finA)pts.push(CRS.finA);if(CRS.finB)pts.push(CRS.finB);
+  if(!COURSE_EDIT&&!mapPlacement)pts.push(...optPath);
   const pst=planStartPoint&&planStartPoint();if(pst)pts.push({lat:pst.lat,lon:pst.lon});
   const editingCourse=!!COURSE_EDIT||!!(mapPlacement&&mapPlacement.context==='course');
   if(NAV.lat!=null&&NAV.lon!=null&&(!editingCourse||courseV2HasLiveGps()))pts.push({lat:NAV.lat,lon:NAV.lon});
@@ -97,9 +98,8 @@ saveCourse=function(){
     for(const [a,b] of [[CRS.pinA,CRS.pinB],[CRS.finA,CRS.finB]]){
       if(a&&b&&!usableLine(a,b)){toast('Place line ends at least 2 m apart');return;}
     }
-    PLAN.optFinish=null;
-    PLAN.optStart=null;
-    PLAN.result=null;
+    const original=COURSE_EDIT.snapshot;
+    if(JSON.stringify(original)!==JSON.stringify(cloneCourseState()))invalidateBrief();
     if(CRS.wpts.length>0&&CRS.activeMark<0)CRS.activeMark=0;
     // A restored NAV coordinate has no gpsAt timestamp and is not a trustworthy
     // live boat position. Drop it instead of letting it pull the post-save map.

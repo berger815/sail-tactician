@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/tactician.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/tactician.svg">
-  <link rel="stylesheet" href="./src/styles/legacy.css?v=helm-2">
+  <link rel="stylesheet" href="./src/styles/legacy.css?v=helm-3">
 </head>
 <body>
 <div class="app">
@@ -91,13 +91,13 @@
   </div>
   <div class="cts-pair">
     <div class="cts-cell">
-      <div class="cts-sub">APPROACH</div>
+      <div class="cts-sub">TARGET BRG °T</div>
       <div class="cts-hdg" id="ctsApp">---&deg;</div>
       <div class="cts-tack none" id="ctsTApp">--</div>
       <div class="cts-spd" id="ctsSApp">to FAV end</div>
     </div>
     <div class="cts-cell">
-      <div class="cts-sub">POST-START</div>
+      <div class="cts-sub">FIRST HDG °T</div>
       <div class="cts-hdg" id="ctsPost">---&deg;</div>
       <div class="cts-tack none" id="ctsTPost">--</div>
       <div class="cts-spd" id="ctsSPost">to Mark 1</div>
@@ -108,6 +108,7 @@
 <!-- RACE MODE -->
 <div class="mode-race gone" id="modeRace">
   <div class="hero-cts">
+    <div id="routeSource"></div>
     <div class="hero-num none" id="heroNum">---&deg;</div>
     <div class="hero-sub none" id="heroSub">SET COURSE &amp; WIND</div>
   </div>
@@ -115,7 +116,7 @@
     <div class="rr"><div class="rv hi" id="rHDG">---</div><div class="rl">HDG &deg;</div></div>
     <div class="rr"><div class="rv" id="rSOG">0.0</div><div class="rl">SOG kt</div></div>
     <div class="rr"><div class="rv" id="rTWA">---</div><div class="rl">TWA &deg;</div></div>
-    <div class="rr"><div class="rv" id="rVMG">--</div><div class="rl">VMG kt</div></div>
+    <div class="rr"><div class="rv" id="rVMG">--</div><div class="rl">EST VMG</div></div>
   </div>
   <div class="chart-wrap" id="chartWrap">
     <canvas id="cvTiles"></canvas>
@@ -278,7 +279,7 @@
     <div class="brief-fav">
       <div class="brief-fav-end" id="bFavEnd">--</div>
       <div class="brief-fav-info">
-        <div class="brief-fav-label">Favored start end</div>
+        <div class="brief-fav-label">Wind-favored end</div>
         <div class="brief-fav-bias" id="bFavBias">-- sec</div>
         <div class="brief-fav-tack" id="bFavTack">--</div>
       </div>
@@ -290,7 +291,7 @@
     <!-- Leg table -->
     <table class="brief-table" id="bLegTable">
       <thead><tr>
-        <th>Leg</th><th>Type</th><th>Dist</th><th>Opt°</th><th>BSP</th><th>VMG</th><th>Man</th><th>Time</th>
+        <th>Leg</th><th>Type</th><th>Dist</th><th>HDG°T</th><th>BSP</th><th>VMG</th><th>Man</th><th>Time</th>
       </tr></thead>
       <tbody id="bLegBody"></tbody>
       <tfoot><tr id="bTotRow" style="border-top:1px solid var(--tealring)">
@@ -454,11 +455,20 @@
   <div class="mbtns">
     <button class="mbtn pri" onclick="startGun()">Start Sequence</button>
     <button class="mbtn sec" onclick="syncGun()">Sync minute</button>
-    <button class="mbtn can" onclick="closeModal('mTimer')">Cancel</button>
+    <button class="mbtn amb" id="cancelClock" onclick="stopGun()">Cancel countdown</button>
+    <button class="mbtn can" onclick="closeModal('mTimer')">Close</button>
   </div>
 </div></div>
 
 <!-- DEMO MODAL -->
+<div class="modal-bg" id="mReset"><div class="modal">
+  <div class="mh3" id="resetQuestion">Reset timer?</div>
+  <p>Clears the clock and splits. Keeps your course and race brief.</p>
+  <div class="mbtns">
+    <button class="mbtn amb" id="resetConfirm">Reset timer</button>
+    <button class="mbtn sec" onclick="closeModal('mReset')">Keep current</button>
+  </div>
+</div></div>
 <div class="modal-bg" id="mDemo"><div class="modal">
   <div class="mhandle"></div><div class="mh3">Demo / Simulation</div>
   <div class="demo-grid">
@@ -607,9 +617,9 @@
 
   <script defer src="./src/generated/tactician-core.js"></script>
   <script defer src="./src/legacy/runtime-state.js"></script>
-  <script defer src="./src/legacy/app-1.js?v=helm-2"></script>
-  <script defer src="./src/legacy/app-2.js"></script>
-  <script defer src="./src/legacy/app-3.js?v=helm-2"></script>
+  <script defer src="./src/legacy/app-1.js?v=helm-3"></script>
+  <script defer src="./src/legacy/app-2.js?v=helm-3"></script>
+  <script defer src="./src/legacy/app-3.js?v=helm-3"></script>
   <script defer src="./src/services/pwa.js"></script>
 </body>
 </html>
