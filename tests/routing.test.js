@@ -70,13 +70,13 @@ describe('deterministic routing core', () => {
     const approach = { lat: -0.001, lon: 0 };
     const mark = { lat: 0, lon: 0 };
     const eastDeparture = { lat: 0.001, lon: 0.001 };
-    expect(roundingConstraintSatisfied({ approach, mark, departure: eastDeparture, rounding: 'port' })).toBe(true);
-    expect(roundingConstraintSatisfied({ approach, mark, departure: eastDeparture, rounding: 'stbd' })).toBe(false);
+    expect(roundingConstraintSatisfied({ approach, mark, departure: eastDeparture, rounding: 'port' })).toBe(false);
+    expect(roundingConstraintSatisfied({ approach, mark, departure: eastDeparture, rounding: 'stbd' })).toBe(true);
   });
 
   it('chooses the full-course route over the locally fastest first leg when rounding requires it', () => {
     const start = { lat: -0.01, lon: 0 };
-    const mark = { lat: 0, lon: 0, rounding: 'port' };
+    const mark = { lat: 0, lon: 0, rounding: 'stbd' };
     const finish = { lat: -0.012, lon: -0.012 };
     const local = solveLeg({ origin: start, target: mark, wind: { direction: 0, speed: 10 }, polar });
     const course = solveCourse({
@@ -91,7 +91,7 @@ describe('deterministic routing core', () => {
       approach: course.solution.legs[0].path.at(-2),
       mark,
       departure: course.solution.legs[1].path[1],
-      rounding: 'port',
+      rounding: 'stbd',
     })).toBe(true);
   });
 
@@ -113,5 +113,30 @@ describe('deterministic routing core', () => {
       currentDriftKnots: 0.3,
       leewayDegrees: 2,
     });
+  });
+});
+
+describe('race-course geometry regression checks', () => {
+  it.each([['port', -180], ['stbd', 180]])('rounds reciprocal reaches to %s', (rounding, expected) => {
+    const result = solveCourse({
+      origin, targets: [{ ...north, rounding }, origin],
+      windModel: fixedWindModel({ direction: 90, speed: 10 }), polar,
+    });
+    expect(result.solution.legs[1].roundingTurnDegrees).toBeCloseTo(expected);
+  });
+
+  it('solves the heading between grid samples as the track crosses north', () => {
+    const {recommended} = solveLeg({
+      origin, target: north, wind: {direction: 90, speed: 10}, polar,
+      current: {setDegrees: 90, driftKnots: 0.07},
+    });
+    expect(recommended.firstHeading).toBeGreaterThan(359);
+    expect(Math.sin(recommended.firstCourse*Math.PI/180)).toBeCloseTo(0, 7);
+  });
+
+  it('returns no route when adverse current exceeds all polar speeds', () => {
+    const leg = solveLeg({origin, target: north, wind: {direction: 90, speed: 10},
+      polar, current: {setDegrees: 180, driftKnots: 9}});
+    expect(leg.recommended).toBeNull();
   });
 });

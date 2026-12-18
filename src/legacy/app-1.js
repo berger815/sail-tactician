@@ -1109,8 +1109,8 @@ function startMetrics(){
 // ── WIND ANALYSIS ─────────────────────────────────────────
 function shiftDeg(){
   const h=WIND.hist;if(h.length<4)return 0;
-  const av=a=>a.reduce((s,e)=>s+e.twd,0)/a.length;
-  return av(h.slice(-3))-av(h.slice(0,3));
+  const av=a=>TacticianCore.circularMean(a.map(e=>e.twd));
+  return angDiff(av(h.slice(0,3)),av(h.slice(-3)))??0;
 }
 function shiftNote(){
   const d=shiftDeg();if(Math.abs(d)<2)return'STEADY';
@@ -1121,8 +1121,12 @@ function shiftNote(){
 function windTrend(){
   const h=WIND.hist;if(h.length<3)return{t:'NO DATA',d:0};
   const n=h.length;let sx=0,sy=0,sxy=0,sx2=0;
-  for(let i=0;i<n;i++){sx+=i;sy+=h[i].twd;sxy+=i*h[i].twd;sx2+=i*i;}
-  const slope=(n*sxy-sx*sy)/(n*sx2-sx*sx)||0,deg=slope*n;
+  let unwrapped=h[0].twd;
+  for(let i=0;i<n;i++){
+    if(i)unwrapped+=angDiff(h[i-1].twd,h[i].twd);
+    sx+=i;sy+=unwrapped;sxy+=i*unwrapped;sx2+=i*i;
+  }
+  const slope=(n*sxy-sx*sy)/(n*sx2-sx*sx)||0,deg=slope*(n-1);
   if(Math.abs(deg)<1.5)return{t:'STEADY',d:0};
   return{t:deg<0?'LEFT':'RIGHT',d:Math.abs(deg).toFixed(1)};
 }
@@ -2535,7 +2539,7 @@ function updateStartUI(){
   // Right cell: post-start race heading to first waypoint — same idea as Race mode.
   const ps=m?.post||(previewPlan()?startPostInstructionFromTarget(startTargetPoint()):null);
   if(ps){
-    G('ctsPost').textContent=Math.round(ps.hdg)+'°';
+    G('ctsPost').textContent=ps.hdg+'°';
     const pt=G('ctsTPost');
     if(ps.tack==='reach'){pt.textContent='REACH';pt.className='cts-tack none';}
     else{pt.textContent=`${ps.tack==='stbd'?'STBD':'PORT'} TACK`;pt.className='cts-tack '+(ps.tack==='stbd'?'stbd':'port');}
@@ -2563,7 +2567,7 @@ function updateRaceUI(){
   if(!tac&&!instr){hn.textContent='---°';hn.className='hero-num none';hs.textContent='SET COURSE & WIND';hs.className='hero-sub';}
   else if(instr){
     const side=instr.side||'none';
-    hn.textContent=Math.round(instr.hdg)+'°';
+    hn.textContent=instr.hdg+'°';
     hn.className='hero-num '+side;
     let sub='';
     if(instr.leg==='reach'||side==='reach')sub='REACH · ROUTE';
@@ -3729,13 +3733,13 @@ function buildNarrative(planResult, bias, twd){
                    leg.tacks===1 ? 'one tack' :
                    leg.gybes===1 ? 'one gybe' :
                    leg.maneuvers+' maneuvers';
-    const hdgStr = Math.round(leg.optHdg)+'°T · track '+Math.round(leg.track)%360+'°T';
+    const hdgStr = leg.optHdg+'°T · track '+Math.round(leg.track)%360+'°T';
     let line = '<b>Leg '+legNum+' → '+leg.label+':</b> ';
     if(leg.legType==='upwind'){
       line += 'Beat '+leg.distNm.toFixed(2)+'nm. Lead on <b>'+startSideName+' tack</b> ('+hdgStr+'), '+manStr+'.';
       if(leg.maneuvers>0){
         const otherSide = startSide==='stbd'?'port':'starboard';
-        const returnHdg = Math.round(leg.returnHdg);
+        const returnHdg = leg.returnHdg;
         line += ' Return on '+otherSide+' tack ('+returnHdg+'°).';
       }
       line += ' VMG '+leg.vmgKt.toFixed(1)+'kt.';
@@ -3746,7 +3750,9 @@ function buildNarrative(planResult, bias, twd){
       line += 'Reach '+leg.distNm.toFixed(2)+'nm. Steer <b>'+hdgStr+'</b> direct. '+leg.bsp.toFixed(1)+'kt BSP.';
     }
     if(leg.isOscExpected) line += ' <span style="color:var(--amber)">[osc avg]</span>';
-    if(leg.gybes)line+=' After gybe '+Math.round(leg.returnHdg)+'°T.';
+    if(leg.gybes)line+=' After gybe '+leg.returnHdg+'°T.';
+    if(leg.target?.rounding && leg.target.rounding!=='none')
+      line+=' Leave the mark to '+(leg.target.rounding==='port'?'port':'starboard')+'.';
     lines.push(line);
   });
 
@@ -4128,7 +4134,7 @@ function updatePlanLegReview(){
       const leg=result.legs[PLAN.selectedLeg];
       card.classList.add('vis');
       const side=leg.tack==='port'?'PORT':leg.tack==='stbd'?'STBD':(leg.legType==='reach'?'REACH':'ROUTE');
-      main.textContent=legReviewLabel(leg,PLAN.selectedLeg)+' · '+Math.round(leg.optHdg)+'°';
+      main.textContent=legReviewLabel(leg,PLAN.selectedLeg)+' · '+leg.optHdg+'°';
       sub.innerHTML='<b>'+side+'</b> · '+leg.distNm.toFixed(2)+'nm · BSP '+leg.bsp.toFixed(1)+'kt · VMG '+leg.vmgKt.toFixed(1)+'kt · '+legReviewManeuver(leg)+' · '+fmtDur(leg.etaSec);
     }
   }
@@ -4162,7 +4168,7 @@ function renderPlanResult(result, bias, twd, warns){
     const visitLabel=(leg.label||'')+(result.legs.filter(l=>l.label===leg.label).length>1?' #'+(result.legs.slice(0,idx+1).filter(l=>l.label===leg.label).length):'');
     const typeLabel=leg.legType==='upwind'?'↑ UP':leg.legType==='downwind'?'↓ DN':'→ RCH';
     const manLabel=leg.maneuvers===0?'—':(leg.tacks?leg.tacks+'T':leg.gybes+'G');
-    tr.innerHTML=`<td>${visitLabel}</td><td>${typeLabel}</td><td>${leg.distNm.toFixed(2)}</td><td>${Math.round(leg.optHdg)}°</td><td>${leg.bsp.toFixed(1)}</td><td>${leg.vmgKt.toFixed(1)}</td><td>${manLabel}</td><td>${fmtDur(leg.etaSec)}</td>`;
+    tr.innerHTML=`<td>${visitLabel}</td><td>${typeLabel}</td><td>${leg.distNm.toFixed(2)}</td><td>${leg.optHdg}°</td><td>${leg.bsp.toFixed(1)}</td><td>${leg.vmgKt.toFixed(1)}</td><td>${manLabel}</td><td>${fmtDur(leg.etaSec)}</td>`;
     tbody.appendChild(tr);
   });
   G('bTotTime').textContent=fmtDur(result.totalEta);
@@ -4190,7 +4196,7 @@ function sharePlanBrief(){
   txt+='Wind: '+Math.round(twd)+'° @ '+tws.toFixed(1)+'kt\n';
   if(bias) txt+='Start '+PLAN.result.origin.label+' · Wind bias '+bias.fav+' '+Math.round(bias.biasM)+' m\n';
   result.legs.forEach(leg=>{
-    txt+=`Leg→${leg.label}: ${leg.legType.toUpperCase()} ${leg.distNm.toFixed(2)}nm  HDG ${Math.round(leg.optHdg)}°  VMG ${leg.vmgKt.toFixed(1)}kt  ${leg.maneuvers}M  ${fmtDur(leg.etaSec)}\n`;
+    txt+=`Leg→${leg.label}: ${leg.legType.toUpperCase()} ${leg.distNm.toFixed(2)}nm  HDG ${leg.optHdg}°  VMG ${leg.vmgKt.toFixed(1)}kt  ${leg.maneuvers}M  ${fmtDur(leg.etaSec)}\n`;
   });
   txt+='Total: '+fmtDur(result.totalEta)+'\n';
   txt+='— TACTICIAN v08.50';
@@ -4439,8 +4445,8 @@ function buildCourseDirections(maxRows=3){
     const side=b.boardSide??sideFromHdg(hdg);
     let label='LEG '+(i+1);
     if(i===0)label='NOW';
-    else if(b.type==='mark')label='MARK';
     else if(b.type==='finish'||b.kind==='finish')label='FIN';
+    else if(b.type==='mark')label='MARK';
     else if(b.type==='tack'||b.type==='gybe')label=(b.type||'TURN').toUpperCase();
     const action=side==='reach'?'REACH':(side==='stbd'?'STBD':'PORT');
     rows.push({label,hdg,side,action,dist:d,to:b.label||b.kind||b.type||''});
@@ -4453,7 +4459,7 @@ function updateDirectionsPanel(){
   const rows=buildCourseDirections(3);
   if(!rows.length){panel.classList.remove('vis');return;}
   const first=rows[0];
-  now.textContent=Math.round(first.hdg)+'°';
+  now.textContent=first.hdg+'°';
   now.style.color=first.side==='stbd'?'var(--green)':first.side==='port'?'var(--red)':'var(--blue)';
   const sol=ACTIVE_RACE_SOLUTION;
   sum.textContent=(first.action+' · '+fmtNm(first.dist))+(sol?' · SOL '+sol.id:'');
@@ -4461,7 +4467,7 @@ function updateDirectionsPanel(){
   rows.forEach((r,i)=>{
     const div=document.createElement('div');
     div.className='dir-row'+(i===0?' active':'');
-    div.innerHTML=`<div>${r.label}</div><div>${Math.round(r.hdg)}°</div><div class="side ${r.side}">${r.action}</div><div class="dir-note">for ${fmtNm(r.dist)}${r.to?' → '+r.to:''}</div>`;
+    div.innerHTML=`<div>${r.label}</div><div>${r.hdg}°</div><div class="side ${r.side}">${r.action}</div><div class="dir-note">for ${fmtNm(r.dist)}${r.to?' → '+r.to:''}</div>`;
     list.appendChild(div);
   });
   panel.classList.add('vis');
@@ -4622,7 +4628,7 @@ function trustCoreScore(candidate){
     const track=i===1?candidate.firstCourse:candidate.lastCourse;
     const windFrom=candidate.wind?.direction??WIND.twd;
     const boardSide=TacticianCore.tackSide(helm,windFrom)||'reach';
-    return {...point,helm,track,boardSide,windFrom};
+    return {...point,helm:Math.round(helm*10)%3600/10,track,boardSide,windFrom};
   });
   const rh=haversine(path[0].lat,path[0].lon,path[path.length-1].lat,path[path.length-1].lon);
   const avgVmg=rh/(candidate.etaSeconds||1)/0.514444;

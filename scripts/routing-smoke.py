@@ -62,6 +62,40 @@ with sync_playwright() as pw:
     assert js("!RACE.on && !RACE.started && !!previewPlan()")
     js("Object.assign(WIND,{twd:null,tws:null,src:null,observedAt:null,fetchedAt:null});startGun(true);renderFrame()")
     assert js("!ACTIVE_RACE_SOLUTION && G('heroNum').textContent==='---°'")
+    # Full saved triangle. Replay GPS at the gun, the planned tack and both marks.
+    import json
+    with open('tactician-route-2026-06-28.json') as f:
+        example=json.load(f)
+    js("""e=>{
+      stopGun(true);invalidateBrief();applyCourseState(e.course);
+      polarTable=e.polar.table;polarAngles=Object.keys(polarTable).map(Number).sort((a,b)=>a-b);
+      setMode('plan');setPlanStartMode('mid');setPlanWindMode('fixed');
+      G('pTWD').value=196;G('pTWS').value=18;G('pLeeway').value=0;G('pCurrDrift').value=0;
+      setWind(196,18,'Manual');runPlanAnalysis();
+    }""",{'course':example['course'],'polar':{'table':example['polar']['table']}})
+    page.wait_for_function("!G('planBtn').classList.contains('running')")
+    assert js("PLAN.result?.result.legs.length===3"),js("G('planMsg').textContent")
+    preview=js("optPath")
+    assert preview[1]['type']=='tack'
+    def move(pt):
+        js("p=>Object.assign(NAV,{lat:p.lat,lon:p.lon,gpsAt:Date.now(),gpsAcc:3,cog:150,sog:5})",pt)
+    move(preview[0])
+    js("startGun(true);renderFrame()")
+    assert js("optPath[1].helm")==preview[1]['helm']
+    for pt in preview[1:-1]:
+        move(pt)
+        if pt.get('kind')=='mark':
+            js("RACE.lastTap=0;advanceMark()")
+        js("computeActiveRaceSolution('sim',false,true);renderFrame()")
+        assert js("!!ACTIVE_RACE_SOLUTION && optPath.at(-1).kind==='finish'"),pt
+        assert js("G('heroNum').textContent===optPath[1].helm+'°'"),pt
+        assert js("optPath.filter(p=>p.kind==='mark').length===2-CRS.activeMark")
+    move(preview[-1])
+    js("RACE.lastTap=0;advanceMark();renderFrame()")
+    assert js("RACE.finishedAt && RACE.splits.length===2 && !ACTIVE_RACE_SOLUTION")
+    for angles,direction in [([357,358,359,0,1,2],'RIGHT'),([2,1,0,359,358,357],'LEFT')]:
+        assert js("a=>{WIND.hist=a.map(twd=>({twd}));return [windTrend().t,windTrend().d,shiftNote()]}",angles)==[direction,'5.0',direction+' SHIFT']
+    print('PASS June triangle, live tack, two port marks, finish, wind through north')
     assert not errors, errors
     print("PASS preview, cancel, restore, live handoff and missing wind")
     browser.close()

@@ -22,7 +22,7 @@ describe('legacy geometry integration', () => {
     expect(browserCore.solveCourse).toBeTypeOf('function');
     expect(browserCore.groundVelocity).toBeTypeOf('function');
     expect(browserCore.parseNdbcLatestObservation).toBeTypeOf('function');
-    expect(browserCore.ROUTING_ENGINE_VERSION).toBe('trust-core-1');
+    expect(browserCore.ROUTING_ENGINE_VERSION).toBe('trust-core-2');
   });
 
   it('preserves the legacy signed angle convention', () => {

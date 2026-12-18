@@ -1,4 +1,4 @@
-import { absoluteAngleDifference, normalizeAngle } from './angles.js';
+import { angleDifference, absoluteAngleDifference, normalizeAngle } from './angles.js';
 import { groundVelocity, tackSide } from './environment.js';
 import {
   bearingDegrees,
@@ -11,7 +11,7 @@ import {
 import { polarSpeed } from './polars.js';
 import { windAt } from './wind.js';
 
-export const ROUTING_ENGINE_VERSION = 'trust-core-1';
+export const ROUTING_ENGINE_VERSION = 'trust-core-2';
 
 const radians = (degrees) => degrees * Math.PI / 180;
 
@@ -39,38 +39,53 @@ function maneuverPenalty(type, options) {
 function headingStates({ wind, polar, current, leewayDegrees, headingStepDegrees }) {
   const states = [];
   const step = Math.max(1, Math.min(10, headingStepDegrees ?? 2));
-  if (!wind || wind.speed <= 0) return states;
-  for (let heading = 0; heading < 360; heading += step) {
+  function sample(heading) {
     const twa = absoluteAngleDifference(heading, wind.direction);
     const boatSpeedKnots = polarSpeed(polar, wind.speed, twa);
-    if (!Number.isFinite(boatSpeedKnots) || boatSpeedKnots <= 0.05) continue;
+    if (!Number.isFinite(boatSpeedKnots) || boatSpeedKnots <= 0.05) return null;
     const velocity = groundVelocity({
-      headingDegrees: heading,
-      boatSpeedKnots,
-      trueWindDirection: wind.direction,
-      leewayDegrees,
-      currentSetDegrees: current?.setDegrees ?? 0,
+      headingDegrees: heading, boatSpeedKnots, trueWindDirection: wind.direction,
+      leewayDegrees, currentSetDegrees: current?.setDegrees ?? 0,
       currentDriftKnots: current?.driftKnots ?? 0,
     });
-    if (!velocity || !Number.isFinite(velocity.courseDegrees) || velocity.speedMps <= 0.02) continue;
-    states.push({ heading, boatSpeedKnots, velocity, side: tackSide(heading, wind.direction) });
+    if (!Number.isFinite(velocity?.courseDegrees) || velocity.speedMps <= 0.02) return null;
+    return { heading, boatSpeedKnots, velocity, side: tackSide(heading, wind.direction) };
   }
-  return states;
+  for (let heading = 0; heading < 360; heading += step) {
+    const state = sample(heading);
+    if (state) states.push(state);
+  }
+  return { states, sample, step };
 }
 
-function directCandidate(origin, target, states, bearing, distance, headingStepDegrees) {
-  const minimumError = states.reduce((best, state) => {
-    const error = absoluteAngleDifference(state.velocity.courseDegrees, bearing);
-    return Number.isFinite(error) ? Math.min(best, error) : best;
-  }, Infinity);
-  const maximumError = Math.max(1, (headingStepDegrees ?? 2) * 0.75);
-  if (!Number.isFinite(minimumError) || minimumError > maximumError) return null;
+// Solve for zero cross-track velocity, including current and leeway. Never
+// interpolate a fictitious course across a no-go zone or a change of tack.
+function directCandidate(origin, target, grid, bearing, distance) {
+  const {states, sample, step} = grid;
+  const cross = s => Math.sin(radians(s.velocity.courseDegrees - bearing)) * s.velocity.speedMps;
+  const roots = [];
+  for (let i=0; i<states.length; i++) {
+    const left=states[i], right=states[(i+1)%states.length];
+    let lo=left.heading, hi=right.heading+(i===states.length-1?360:0);
+    const sign=cross(left);
+    if (Math.abs(sign)<1e-10) roots.push(left);
+    if (hi-lo>step+1e-8 || sign*cross(right)>=0) continue;
+    for (let k=0;k<32;k++) {
+      const mid=(lo+hi)/2;
+      const state=sample(mid%360);
+      if (!state) break;
+      const residual=cross(state);
+      if (Math.abs(residual)<1e-9) { roots.push(state); break; }
+      if (sign*residual>0) lo=mid;
+      else hi=mid;
+    }
+  }
   let best = null;
-  for (const state of states) {
+  for (const state of roots) {
     const error = absoluteAngleDifference(state.velocity.courseDegrees, bearing);
     // Prefer the state whose ground track actually intersects the mark. Faster
     // nearby headings are not direct routes if they sail past it.
-    if (!Number.isFinite(error) || error > minimumError + 0.05) continue;
+    if (!Number.isFinite(error) || error > 0.00001) continue;
     const progressMps = state.velocity.speedMps * Math.cos(radians(error));
     if (progressMps <= 0.02) continue;
     const etaSeconds = distance / progressMps;
@@ -176,15 +191,16 @@ export function solveLeg({ origin, target, wind, polar, current = {}, options = 
   const distance = distanceMeters(origin, target);
   const bearing = bearingDegrees(origin, target);
   if (!Number.isFinite(distance) || distance < 1 || !Number.isFinite(bearing)) return { candidates: [], reason: 'invalid-leg' };
-  const states = headingStates({
+  const grid = headingStates({
     wind,
     polar,
     current,
     leewayDegrees: options.leewayDegrees ?? 0,
     headingStepDegrees: options.headingStepDegrees ?? 2,
   });
+  const {states} = grid;
   if (!states.length) return { candidates: [], reason: 'no-sailable-headings' };
-  const direct = directCandidate(origin, target, states, bearing, distance, options.headingStepDegrees ?? 2);
+  const direct = directCandidate(origin, target, grid, bearing, distance);
   const turns = oneManeuverCandidates(origin, target, states, bearing, distance, { ...options, wind });
   const candidates = deduplicateCandidates([direct, ...turns].filter(Boolean), options.candidateLimit ?? 16);
   return {
@@ -199,20 +215,18 @@ export function solveLeg({ origin, target, wind, polar, current = {}, options = 
 }
 
 /**
- * A mark is left to port when it lies to the left of the chord joining the
- * final approach point and the first departure point. This converts the UI's
- * rounding annotation into a hard geometric constraint.
+ * At a point mark, model the short turn from inbound to outbound track.
+ * North to west turns to port. This checks turn sense, not hull clearance.
  */
 export function roundingConstraintSatisfied({ approach, mark, departure, rounding = 'none', toleranceMeters = 1 } = {}) {
   if (rounding === 'none' || !rounding) return true;
   if (!isCoordinate(approach) || !isCoordinate(mark) || !isCoordinate(departure)) return false;
-  const chord = localMeters(approach, departure);
-  const markVector = localMeters(approach, mark);
-  if (!chord || !markVector) return false;
-  const cross = chord.east * markVector.north - chord.north * markVector.east;
-  const scale = Math.max(1, Math.hypot(chord.east, chord.north));
+  const inbound = localMeters(approach, mark);
+  const outbound = localMeters(mark, departure);
+  const cross = inbound.east * outbound.north - inbound.north * outbound.east;
+  const scale = Math.max(1, Math.hypot(inbound.east + outbound.east, inbound.north + outbound.north));
   if (Math.abs(cross) / scale <= toleranceMeters) return false;
-  return rounding === 'port' ? cross > 0 : rounding === 'stbd' ? cross < 0 : true;
+  return rounding === 'port' ? cross > 0 : (rounding === 'stbd' || rounding === 'starboard') && cross < 0;
 }
 
 function targetPoint(target) {
@@ -252,24 +266,40 @@ export function solveCourse({
     const target = targetPoint(targetSpec);
     if (!isCoordinate(target)) return { solution: null, reason: `invalid-target-${index}`, engineVersion: ROUTING_ENGINE_VERSION };
     const expanded = [];
+    const legCache = new Map();
     for (const state of beam) {
       const samplePosition = midpoint(state.point, target);
       const wind = windAt(windModel, { position: samplePosition, timeSeconds: state.totalEtaSeconds });
-      const leg = solveLeg({ origin: state.point, target, wind, polar, current, options });
+      // All paths to this mark share the same endpoints. Oscillating
+      // wind can still yield distinct leg inputs for different arrival times.
+      const key = JSON.stringify(wind);
+      if (!legCache.has(key)) legCache.set(key, solveLeg({ origin: state.point, target, wind, polar, current, options }));
+      const leg = legCache.get(key);
       for (const candidate of leg.candidates) {
+        let roundingTurnDegrees = null;
         if (state.previousTarget?.rounding && state.previousTarget.rounding !== 'none') {
           const departure = candidate.path[1];
-          if (!roundingConstraintSatisfied({
+          const natural = roundingConstraintSatisfied({
             approach: state.previousApproach,
             mark: targetPoint(state.previousTarget),
             departure,
             rounding: state.previousTarget.rounding,
             toleranceMeters: options.roundingToleranceMeters ?? 1,
-          })) continue;
+          });
+          const previous = state.legs.at(-1);
+          const side = state.previousTarget.rounding;
+          const turn = angleDifference(candidate.firstCourse, previous.lastCourse);
+          // Reciprocal reaches have no alternative board. An out-and-back
+          // requires a U-turn on the specified side, even just past 180°.
+          const reversal = previous.type === 'direct' && candidate.type === 'direct'
+            && Math.abs(turn) >= 160 && ['port','stbd','starboard'].includes(side);
+          if (!natural && !reversal) continue;
+          roundingTurnDegrees = side === 'port' ? -normalizeAngle(-turn) : normalizeAngle(turn);
         }
         const path = pathWithoutDuplicateStart(state.path, candidate.path);
         const annotatedCandidate = {
           ...candidate,
+          roundingTurnDegrees,
           target: { ...targetSpec, point: target },
           wind,
         };

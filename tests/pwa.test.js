@@ -14,12 +14,12 @@ describe('installable offline app',()=>{
   });
 
   it('caches the complete local race-day shell',()=>{
-    for(const asset of ['./index.html','./src/generated/tactician-core.js','./src/legacy/runtime-state.js','./src/legacy/app-3.js?v=helm-4']){
+    for(const asset of ['./index.html','./src/generated/tactician-core.js','./src/legacy/runtime-state.js','./src/legacy/app-3.js?v=helm-5']){
       expect(worker).toContain(`'${asset}'`);
     }
     expect(worker).toContain("event.request.mode==='navigate'");
-    expect(worker).toContain("tactician-shell-helm-4");
-    expect(worker).toContain("./src/legacy/app-1.js?v=helm-4");
+    expect(worker).toContain("tactician-shell-helm-5");
+    expect(worker).toContain("./src/legacy/app-1.js?v=helm-5");
     expect(worker).toContain('cache.put(event.request,copy)');
     expect(worker.indexOf('fetch(event.request)')).toBeLessThan(worker.indexOf('caches.match(event.request)'));
   });

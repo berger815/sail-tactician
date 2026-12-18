@@ -58,7 +58,7 @@
   function fmtLegNm(m){return isFinite(m)?(m/1852).toFixed((m/1852)<1?'2':'1')+'nm':'--';}
   function legVerb(seg){
     if(!seg)return 'Set course and wind.';
-    const h=Math.round(seg.hdg)+'°T';
+    const h=seg.hdg+'°T';
     if(!RACE.started)return 'Planned '+h+' · '+seg.short;
     if(seg.side==='reach')return 'Steer '+h+' on a reach';
     return 'Steer '+h+' on '+(seg.side==='stbd'?'starboard tack':'port tack');
@@ -85,7 +85,7 @@
     const idx=activeSegIndex();
     const cur=segs[idx]||segs[0];
     const next=segs[idx+1]||null;
-    now.textContent=Math.round(cur.hdg)+'°';
+    now.textContent=cur.hdg+'°';
     now.style.color=cur.side==='stbd'?'var(--green)':cur.side==='port'?'var(--red)':'var(--blue)';
     const sol=ACTIVE_RACE_SOLUTION;
     const review=(typeof RACE==='object'&&RACE.reviewSeg!=null);
@@ -104,7 +104,7 @@
     mini.className='race-leg-mini';
     segs.slice(0,5).forEach((s,j)=>{
       const b=document.createElement('button');
-      b.textContent=(j+1)+' '+Math.round(s.hdg)+'°';
+      b.textContent=(j+1)+' '+s.hdg+'°';
       b.className=(j===idx?'on':'');
       b.onclick=(ev)=>{ev.stopPropagation();setRaceReviewSeg(j);};
       mini.appendChild(b);
@@ -150,7 +150,7 @@
     }
     const cur=segs[0];
     source.textContent+=' · HDG °T';
-    if(hn){hn.textContent=Math.round(cur.hdg)+'°';hn.className='hero-num '+(cur.side||'none');}
+    if(hn){hn.textContent=cur.hdg+'°';hn.className='hero-num '+(cur.side||'none');}
     if(hs){
       const side=cur.side==='reach'?'REACH':cur.side==='stbd'?'STBD':'PORT';
       hs.textContent='EST · '+side+' · TRACK '+Math.round(cur.track)%360+'°T · '+fmtLegNm(cur.dist);
