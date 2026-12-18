@@ -431,3 +431,41 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .data-row{display:grid;grid-template-columns:56px 1fr 36px 36px 36px;gap:5px;align-items:center;border:1px solid rgba(0,212,170,0.08);border-radius:5px;padding:5px 6px;font-family:var(--mono);font-size:8px;color:var(--white);background:rgba(0,212,170,0.025)}
 .data-row .muted{color:var(--muted)}
 .data-empty{font-family:var(--mono);font-size:9px;color:var(--muted);text-align:center;padding:14px;border:1px dashed var(--tealring);border-radius:7px}
+
+/* Race setup and manual scoring */
+#lcHint{display:none!important}
+#welcome{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 100%,#0b3241,transparent 84%),var(--deep);text-align:center;padding:14px;overflow:auto}
+#welcome:not([hidden]){display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:8px}
+#welcome div{font:700 11px var(--mono);letter-spacing:3px;color:var(--teal)}
+#welcome strong{color:#eefaff;font:700 23px system-ui}
+#welcome p{font:14px/1.4 system-ui;color:#abc4d6;max-width:310px;margin:0 auto 6px}
+#welcome button,#nextAction,#undoRound,#exitPractice,.gun-btn{font:700 13px system-ui;border:1px solid #3b7083;background:#0a2131;color:#ceebfc;min-height:44px;border-radius:7px;cursor:pointer;padding:0 11px}
+#welcome button{width:min(100%,290px);font-size:15px}
+#welcome button:first-of-type,#nextAction,.mark-adv #maBtnV:enabled{background:var(--teal);color:#03171a;border-color:transparent}
+#nextAction{position:absolute;bottom:6px;left:50%;transform:translateX(-50%);white-space:nowrap}
+#exitPractice{background:#ffbf54;color:#241507;border:0;border-radius:0;flex-shrink:0}
+#markAdv{gap:6px;padding:8px}
+#markAdv .ma-info{flex:1;min-width:0;overflow-wrap:anywhere}
+#markAdv .ma-btn{padding:6px 10px;min-height:50px;font:800 13px system-ui}
+#markAdv .ma-hint{font:11px system-ui;color:#acc8da}
+#markAdv .ma-lbl{font:700 12px system-ui}
+.gun-bar{padding:0 7px}
+.gun-btn{font-size:11px;padding:0 8px}
+.gun-bar.go .gun-time{font-size:28px}
+.results{width:100%;font:15px var(--mono);color:#effaff;text-align:right;margin-bottom:18px}
+.results :is(td,th){padding:10px 3px;border-bottom:1px solid #214459}
+.results :is(td,th):first-child{text-align:left;overflow-wrap:anywhere}
+.toast{bottom:calc(150px + var(--safe-bottom));font-size:12px}
+.mode-start,.mode-race{overflow-y:auto}
+.mode-start .line-chart:has(#welcome:not([hidden])){min-height:238px}
+@media(max-height:740px){
+  #welcome p{display:none}
+  .mode-start .line-chart:has(#welcome:not([hidden])){min-height:174px}
+  .mode-start:has(#welcome:not([hidden])) .wind-row{display:none}
+}
+.mode-start:has(#welcome:not([hidden]))>:not(.line-chart){display:none}
+#welcome:not([hidden]){gap:12px}
+#welcome button{min-height:52px}
+#welcome button:last-child{border-color:transparent;background:transparent;color:var(--teal)}
+#welcome p{display:block}
+#welcome strong{font-size:clamp(21px,6vw,30px)}

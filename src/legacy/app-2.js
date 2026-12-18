@@ -125,13 +125,20 @@
     const trust=currentRecommendationTrust();
     if(ACTIVE_RACE_SOLUTION)ACTIVE_RACE_SOLUTION.trust=trust;
     const hn=G('heroNum'),hs=G('heroSub');
+    if(RACE.finishedAt){
+      hn.textContent=elapsedTime(RACE.finishedAt);
+      hn.className='hero-num none';
+      hs.textContent='FINISHED · ELAPSED FROM GUN';
+      G('modelPanel').classList.remove('vis');
+      return;
+    }
     if(trust.commandState==='NO RELIABLE SOLUTION'){
       if(hn){hn.textContent='---°';hn.className='hero-num none';}
       if(hs){hs.textContent='NO RELIABLE SOLUTION · '+(trust.reasons[0]||'SENSOR INPUT UNAVAILABLE').toUpperCase();hs.className='hero-sub';}
       updateDirectionsPanel();return;
     }
     const segs=routeSegs(); if(!segs.length)return;
-    const cur=segs[activeSegIndex()]||segs[0];
+    const cur=segs[0];
     if(hn){hn.textContent=Math.round(cur.hdg)+'°';hn.className='hero-num '+(cur.side||'none');}
     if(hs){
       hs.textContent=(trust.commandState==='ESTIMATE'?'ESTIMATE · ':'')+(cur.side==='reach'?'REACH':(cur.side==='stbd'?'STARBOARD TACK':'PORT TACK'))+' · HOLD '+fmtLegNm(cur.dist)+(cur.to?' · TO '+cur.to:'');

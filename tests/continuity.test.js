@@ -47,7 +47,7 @@ describe('race-day lifecycle containment',()=>{
   });
 
   it('persists the selected mode and race timer',()=>{
-    expect(app).toContain('race:{on:RACE.on,epoch:RACE.epoch,started:RACE.started}');
+    expect(app).toContain('race:{on:RACE.on,epoch:RACE.epoch,started:RACE.started,finishedAt:RACE.finishedAt,splits:RACE.splits}');
     expect(app).toContain('setMode(restoredMode,true)');
     expect(app).toContain('saveState();');
   });

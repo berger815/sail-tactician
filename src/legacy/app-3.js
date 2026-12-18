@@ -60,7 +60,7 @@ beginCourseMapSetup=function(target,returnTab){
 };
 
 gpsToPin=function(w){
-  if(NAV.lat===null||NAV.lon===null){toast(sensorsOn?'Waiting for GPS fix…':'Tap Sensors first');return;}
+  if(!liveFix()){toast(sensorsOn?'Waiting for GPS fix…':'Tap Sensors first');return;}
   const id=w==='A'?['cALat','cALon']:['cBLat','cBLon'];
   G(id[0]).value=NAV.lat.toFixed(6);G(id[1]).value=NAV.lon.toFixed(6);
   syncCourseDraftFromForm();
@@ -94,6 +94,12 @@ saveCourse=function(){
     if(G('finMode')&&G('finMode').value==='custom'&&(!CRS.finA||!CRS.finB)){
       toast('Need valid coordinates for both finish pins');return;
     }
+    for(const [a,b] of [[CRS.pinA,CRS.pinB],[CRS.finA,CRS.finB]]){
+      if(a&&b&&a.lat===b.lat&&a.lon===b.lon){toast('Line ends must be different');return;}
+    }
+    PLAN.optFinish=null;
+    PLAN.optStart=null;
+    PLAN.result=null;
     if(CRS.wpts.length>0&&CRS.activeMark<0)CRS.activeMark=0;
     // A restored NAV coordinate has no gpsAt timestamp and is not a trustworthy
     // live boat position. Drop it instead of letting it pull the post-save map.

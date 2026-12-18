@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/tactician.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/tactician.svg">
-  <link rel="stylesheet" href="./src/styles/legacy.css?v=continuity-2">
+  <link rel="stylesheet" href="./src/styles/legacy.css?v=helm-1">
 </head>
 <body>
 <div class="app">
@@ -31,12 +31,13 @@
     <button class="mtog" id="mBtnR" onclick="setMode('race')">RACE</button>
   </div>
 </div>
+<button id="exitPractice" hidden onclick="location.reload()">SIMULATION · EXIT PRACTICE ×</button>
 <div class="gun-bar" id="gunBar">
   <div class="gun-phase" id="gunPhase">PREP</div>
   <div class="gun-time" id="gunTime">5:00</div>
   <div class="gun-btns">
     <button class="gun-btn" id="btnSync">SYNC</button>
-    <button class="gun-btn" onclick="stopGun()">&#x2715;</button>
+    <button class="gun-btn" aria-label="Reset clock" onclick="stopGun()">RESET</button>
   </div>
 </div>
 
@@ -44,6 +45,15 @@
 <div class="mode-start" id="modeStart">
   <div class="line-chart">
     <canvas id="cvLC"></canvas>
+    <section id="welcome">
+      <div>RACE SETUP</div>
+      <strong>Ready for the start?</strong>
+      <p>Enable GPS to place the line on the map, or enter coordinates in Course.</p>
+      <button onclick="openModal('mCourse')">Set course →</button>
+      <button id="setupGps" onclick="sensorsOn?openSensorsPanel():startSensors()">Enable GPS</button>
+      <button onclick="practiceRace()">Try Little River</button>
+    </section>
+    <button id="nextAction" hidden></button>
     <div class="lc-hint" id="lcHint">1 SET PINS · 2 SET WIND · 3 START TIMER</div>
   </div>
   <div class="time-strip">
@@ -150,6 +160,7 @@
       <div class="ma-lbl" id="maLblV">NEXT MARK</div>
       <div class="ma-hint" id="maHintV">Manual override available</div>
     </div>
+    <button hidden id="undoRound" onclick="undoRound()">UNDO</button>
     <button class="ma-btn" id="maBtnV" onclick="advanceMark()">ROUND COMPLETE &#10140;</button>
   </div>
 </div>
@@ -339,7 +350,7 @@
   </button>
   <button class="tbtn" id="btnTimer" onclick="openModal('mTimer')">
     <svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3 2 6"/><path d="M22 6l-3-3"/><line x1="12" y1="5" x2="12" y2="2"/></svg>
-    <span class="tbtn-lbl">Start</span>
+    <span class="tbtn-lbl">Timer</span>
   </button>
   <button class="tbtn" id="btnTelem" onclick="openTelemModal()">
     <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
@@ -421,8 +432,18 @@
 </div></div>
 
 <!-- TIMER MODAL -->
+<div class="modal-bg" id="mResults"><div class="modal">
+  <div class="mh3">Race results · manual times</div>
+  <table class="results"><thead><tr><th>Mark</th><th>Leg</th><th>Elapsed</th></tr></thead><tbody id="splitList"></tbody></table>
+  <div class="mbtns">
+    <button class="mbtn sec" onclick="undoRound()">Undo finish</button>
+    <button class="mbtn pri" onclick="stopGun()">New race</button>
+    <button class="mbtn can" onclick="closeModal('mResults')">Close</button>
+  </div>
+</div></div>
 <div class="modal-bg" id="mTimer"><div class="modal">
   <div class="mhandle"></div><div class="mh3">Start Sequence</div>
+  <button class="mbtn sec" onclick="startGun(true)">Start racing now · skip countdown</button>
   <div class="seq-grid">
     <button class="seq-btn on" id="sq5" onclick="selSeq(5)">5-4-1-GO<span class="seq-sub">ISAF Standard</span></button>
     <button class="seq-btn" id="sq3" onclick="selSeq(3)">3-1-GO<span class="seq-sub">Short course</span></button>
@@ -432,7 +453,7 @@
   <div class="frow" id="customMinRow" style="display:none"><label>Minutes to gun</label><input type="number" id="customMins" value="5" min="1" max="60"></div>
   <div class="mbtns">
     <button class="mbtn pri" onclick="startGun()">Start Sequence</button>
-    <button class="mbtn sec" onclick="syncGun()">Sync to Gun</button>
+    <button class="mbtn sec" onclick="syncGun()">Sync minute</button>
     <button class="mbtn can" onclick="closeModal('mTimer')">Cancel</button>
   </div>
 </div></div>
@@ -448,7 +469,7 @@
     <div class="frow"><label>Wind Dir (deg)</label><input type="number" id="dTwd" value="215" min="0" max="360"></div>
     <div class="frow"><label>Wind Spd (kt)</label><input type="number" id="dTws" value="12" step="0.5"></div>
   </div>
-  <div class="frow"><label>Animate</label><select id="dAnim"><option value="1">Yes — sail toward mark</option><option value="0">No — fixed position</option></select></div>
+  <div class="frow"><label>Animate</label><select id="dAnim"><option value="1">Yes — simulate motion</option><option value="0">No — fixed position</option></select></div>
   <div class="mbtns">
     <button class="mbtn pri" onclick="startDemo()">Start Demo</button>
     <button class="mbtn amb" onclick="loadLR()">Little River Preset</button>
@@ -586,7 +607,7 @@
 
   <script defer src="./src/generated/tactician-core.js"></script>
   <script defer src="./src/legacy/runtime-state.js"></script>
-  <script defer src="./src/legacy/app-1.js?v=continuity-2"></script>
+  <script defer src="./src/legacy/app-1.js?v=helm-1"></script>
   <script defer src="./src/legacy/app-2.js"></script>
   <script defer src="./src/legacy/app-3.js"></script>
   <script defer src="./src/services/pwa.js"></script>

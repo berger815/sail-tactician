@@ -38,3 +38,27 @@ measured boat telemetry.
 - mark rounding is a hard full-course constraint
 - identical serialized inputs produce identical serialized solutions
 - the versioned service worker uses network-first refresh with a complete offline shell
+
+## Race day
+
+Open the app over HTTPS. Try Little River starts an isolated simulation. Exit
+practice reloads the saved session. Simulation motion is illustrative.
+
+1. Enable GPS outdoors. Set the line ends and add the ordered RC marks, including
+   repeated visits. Confirm rounding sides. Finish defaults to the starting line.
+2. Check the boat polar and enter observed wind in Wind. Update it as conditions
+   change. After five minutes the steering estimate requires fresh wind.
+3. Use Timer to count down or start now. Sync rounds to the nearest minute,
+   including zero. Keep the app visible. The clock resumes from the stored gun
+   time after reload. Re-enable sensors for a fresh fix.
+4. Tap Rounded after each rounding, then Finish after crossing. Undo corrects
+   a mistaken tap. Record the leg times before New race clears the results.
+   Times reflect taps. No crossing or rounding legality is inferred.
+
+The cached shell works after a successful online load. External tiles and wind
+feeds need connectivity. Guidance is an estimate with no obstacle, depth,
+traffic or right-of-way checks. Verify on the boat before relying on the display.
+
+Run the browser regression from the repository root with Python Playwright and
+Chromium installed via `python scripts/race-day-smoke.py`. Set CHROMIUM to a
+local browser executable if needed.

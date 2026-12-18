@@ -226,8 +226,8 @@ function windAge(){
   const m=Math.round((Date.now()-WIND.fetchedAt)/60000);
   if(m<1)return'just now';if(m===1)return'1 min ago';return`${m} min ago`;
 }
-function isWindStale(){return WIND.fetchedAt&&(Date.now()-WIND.fetchedAt)>10*60*1000;}
-setInterval(()=>{const cur=WSRCS[windSrcIdx];if(WIND.fetchedAt&&cur&&cur.id!=='manual')fetchSelWind();},5*60*1000);
+function isWindStale(){return Date.now()-(WIND.observedAt||WIND.fetchedAt||0)>300000;}
+setInterval(()=>{const cur=WSRCS[windSrcIdx];if(!practicing&&WIND.src!=='Manual'&&WIND.fetchedAt&&cur&&cur.id!=='manual')fetchSelWind();},5*60*1000);
 // Gated recompute: only fires if wind, position, or course changed meaningfully.
 // Prevents erratic route flickering from TREND scenario micro-shifts.
 let _lastRefreshKey='';
@@ -291,7 +291,7 @@ function buildPolarDOM(rows){
   });
 }
 function loadPolarPreset(){const k=G('polarPreset').value;if(!k||!PRESETS[k])buildPolarDOM([0,15,30,45,60,75,90,120,150,180].map(a=>[a,...POLAR_TWS.map(()=> '')]));else buildPolarDOM(PRESETS[k].rows);}
-function commitPolar(){
+function commitPolar(persist=true){
   const tbl={};
   document.querySelectorAll('#polarBody input').forEach(i=>{
     const a=parseInt(i.dataset.twa),ti=parseInt(i.dataset.ti);
@@ -308,7 +308,7 @@ function commitPolar(){
     });
     return ang;
   });
-  saveState();
+  if(persist)saveState();
 }
 function savePolar(){commitPolar();closeModal('mPolar');toast('Polar saved');refreshOptPath();}
 function polarTwsBracket(tws){
@@ -850,7 +850,7 @@ function courseTargets(overrideFinish){
   const startIdx=Math.max(0,CRS.activeMark||0);
   for(let i=startIdx;i<CRS.wpts.length;i++)out.push({...CRS.wpts[i],kind:'mark',idx:i});
   const f=finishTarget(overrideFinish);
-  if(f&&out.length)out.push(f);
+  if(f&&(out.length||onFinishLeg()))out.push(f);
   return out;
 }
 function routeEnd(route){const p=route&&route.path?route.path[route.path.length-1]:route&&route[route.length-1];return p?{lat:p.lat,lon:p.lon}:null;}
@@ -1038,21 +1038,6 @@ function refreshOptPath(){
     const tgt=activeMark();
     if(!tgt){optPath=[];return optPath;}
 
-    // ── Auto-advance guard ─────────────────────────────────────────
-    // If GPS is within 30m of the current target mark, advance automatically.
-    // Catches cases where the skipper rounds a mark but doesn't tap Advance.
-    if(NAV.lat!==null&&NAV.lon!==null){
-      const dToActive=haversine(NAV.lat,NAV.lon,tgt.lat,tgt.lon);
-      if(dToActive<30&&CRS.activeMark<CRS.wpts.length-1){
-        CRS.activeMark++;
-        const next=CRS.wpts[CRS.activeMark];
-        toast('Auto-advance → Mark '+next.label);
-        saveState();dirty=true;
-        // Recurse once with the new active mark
-        return refreshOptPath();
-      }
-    }
-
     // ── Determine routing origin based on race phase ──────────────
     // v08.41 STARTLINE:
     // For leg 1 before the gun, route from a legal start-line crossing point,
@@ -1161,33 +1146,33 @@ function computeXTE(){
 }
 
 // ── MARK / COURSE ─────────────────────────────────────────
-function activeMark(){const i=CRS.activeMark;if(i<0||i>=CRS.wpts.length)return null;return CRS.wpts[i];}
+function onFinishLeg(){
+  return CRS.wpts.length>0&&CRS.activeMark===CRS.wpts.length&&!!finishGateEnds();
+}
+function activeMark(){
+  if(RACE.finishedAt)return null;
+  return onFinishLeg()?finishTarget():CRS.wpts[CRS.activeMark]||null;
+}
 function distToMark(){const t=activeMark();if(!t||NAV.lat===null)return Infinity;return haversine(NAV.lat,NAV.lon,t.lat,t.lon);}
+function liveFix(){
+  return NAV.lat!=null&&NAV.lon!=null&&NAV.gpsAt&&Date.now()-NAV.gpsAt<=15000&&
+    Number.isFinite(NAV.gpsAcc)&&NAV.gpsAcc<=25;
+}
 function updateRoundControl(){
-  const ma=G('markAdv'); if(!ma)return;
-  const tm=activeMark();
-  const d=distToMark();
-  const distEl=G('maDistV'), lblEl=G('maLblV'), hintEl=G('maHintV'), btn=G('maBtnV');
-  ma.classList.remove('far','near','zone','done');
-  // Keep the control predictable in Race mode: visible whenever there is an active mark.
-  if(!tm){
-    ma.classList.add('far');
-    if(distEl)distEl.textContent='--m';
-    if(lblEl)lblEl.textContent='NO ACTIVE MARK';
-    if(hintEl)hintEl.textContent='Set course or select active mark';
-    if(btn){btn.textContent='ROUND COMPLETE →';btn.disabled=true;}
-    return;
-  }
-  const meters=isFinite(d)?Math.round(d):null;
-  if(distEl)distEl.textContent=meters!=null?meters+'m':'--m';
-  if(lblEl)lblEl.textContent=`MARK ${tm.label} · LEAVE TO ${String(tm.rounding||'port').toUpperCase()}`;
-  let cls='far',hint='Manual override available';
-  if(meters!=null&&meters<=30){cls='zone';hint='Inside auto-advance zone · tap if already rounded';}
-  else if(meters!=null&&meters<=200){cls='near';hint='Approaching rounding zone · tap to manually advance';}
-  else if(meters!=null){cls='far';hint='Manual override available · not near mark yet';}
-  ma.classList.add(cls);
-  if(hintEl)hintEl.textContent=hint;
-  if(btn){btn.disabled=false;btn.textContent='ROUND COMPLETE →';}
+  const tm=activeMark(),finish=onFinishLeg(),done=RACE.finishedAt;
+  const d=liveFix()?distToMark():Infinity;
+  const btn=G('maBtnV');
+  G('markAdv').className='mark-adv '+(done?'done':d<=30?'zone':d<=200?'near':'far');
+  G('maDistV').textContent=done?elapsedTime(done):!tm?'—':!isFinite(d)?'No fix':
+    d<1000?Math.round(d)+' m':(d/1852).toFixed(2)+' nm';
+  const side=tm?.rounding||'port';
+  G('maLblV').textContent=done?'FINISHED':!tm?'NO MARK':finish?'FINISH LINE':
+    tm.label+(side==='none'?'':' · LEAVE '+(side==='stbd'?'STBD':'PORT'));
+  G('maHintV').textContent=done?'Elapsed from gun':!tm?'Add marks in Course':finish?'Tap after crossing':
+    'Mark '+(CRS.activeMark+1)+' of '+CRS.wpts.length+' · tap after rounding';
+  btn.textContent=done?'RESULTS':!tm?'COURSE':!RACE.started?(RACE.on?'WAIT FOR GO':'START NOW'):finish?'FINISH':'ROUNDED →';
+  btn.disabled=!!(tm&&RACE.on&&!RACE.started);
+  G('undoRound').hidden=!RACE.splits?.length&&!done;
 }
 // ── Race phase helper ──────────────────────────────────────────
 function raceIsStarted(){return RACE.on&&RACE.epoch&&Date.now()>=RACE.epoch;}
@@ -1256,16 +1241,68 @@ function scheduleCourseRecompute(reason='course-set'){
   courseRecomputeTimer=setTimeout(()=>{if(!COURSE_EDIT){refreshOptPath();dirty=true;}},60);
 }
 
+function refreshLeg(){
+  RACE.reviewSeg=null;
+  ACTIVE_RACE_SOLUTION=null;
+  optPath=[];
+  refreshOptPath();
+  updateRoundControl();
+  dirty=true;
+  saveState();
+}
 function advanceMark(){
-  const prev=activeMark();
-  if(CRS.activeMark<CRS.wpts.length-1){
-    CRS.activeMark++;
-    const w=CRS.wpts[CRS.activeMark];
-    toast(`Rounded ${prev?prev.label:'mark'} → Mark ${w.label} · LEAVE ${String(w.rounding||'port').toUpperCase()}`);
-  }else{
-    toast('FINISH — Race complete!');
+  if(COURSE_EDIT||mapPlacement)return;
+  if(RACE.finishedAt)return showResults();
+  const tm=activeMark();
+  if(!tm)return openModal('mCourse');
+  if(!RACE.started)return RACE.on?undefined:startGun(true);
+  if(Date.now()-(RACE.lastTap||0)<500)return;
+  RACE.lastTap=Date.now();
+  if(onFinishLeg()){
+    RACE.finishedAt=Date.now();
+    RACE.on=false;
+    clearInterval(gunInt);gunInt=null;
+    G('gunBar').className='gun-bar';
+    G('btnTimer').classList.remove('on');
+    refreshLeg();
+    showResults();
+    return;
   }
-  dirty=true;saveState();refreshOptPath();updateRoundControl();
+  if(!finishGateEnds())return toast('Set both line ends in Course');
+  RACE.splits.push({index:CRS.activeMark,label:tm.label,at:Date.now()});
+  CRS.activeMark++;
+  refreshLeg();
+}
+function undoRound(){
+  closeModal('mResults');
+  RACE.lastTap=0;
+  if(RACE.finishedAt){
+    RACE.finishedAt=null;
+    RACE.on=true;
+    resumeClock();
+  }else{
+    const last=RACE.splits.pop();
+    if(!last)return;
+    CRS.activeMark=last.index;
+  }
+  refreshLeg();
+}
+function elapsedTime(at){
+  const secs=Math.max(0,Math.floor((at-RACE.epoch)/1000));
+  return fmtT(secs);
+}
+function showResults(){
+  const list=G('splitList');
+  list.replaceChildren();
+  const events=[...RACE.splits,{label:'Finish',at:RACE.finishedAt}];
+  let previous=RACE.epoch;
+  for(const event of events){
+    const row=list.insertRow();
+    for(const value of [event.label,fmtT(Math.floor((event.at-previous)/1000)),elapsedTime(event.at)])
+      row.insertCell().textContent=value;
+    previous=event.at;
+  }
+  openModal('mResults');
 }
 function saveCourse(){
   return safeRun('saveCourse',()=>{
@@ -1287,10 +1324,10 @@ function saveCourse(){
     closeModal('mCourse');restoreCourseAuxPanel(session);toast('Course saved · updating route');dirty=true;saveState();scheduleCourseRecompute();
   });
 }
-function gpsToPin(w){if(NAV.lat===null){toast(sensorsOn?'Waiting for GPS fix…':'Tap Sensors first');return;}const id=w==='A'?['cALat','cALon']:['cBLat','cBLon'];G(id[0]).value=NAV.lat.toFixed(6);G(id[1]).value=NAV.lon.toFixed(6);toast('GPS → Pin '+w);}
+function gpsToPin(w){if(!liveFix()){toast(sensorsOn?'Waiting for GPS fix…':'Tap Sensors first');return;}const id=w==='A'?['cALat','cALon']:['cBLat','cBLon'];G(id[0]).value=NAV.lat.toFixed(6);G(id[1]).value=NAV.lon.toFixed(6);toast('GPS → Pin '+w);}
 function clearLine(){CRS.pinA=null;CRS.pinB=null;G('cALat').value='';G('cALon').value='';G('cBLat').value='';G('cBLon').value='';toast('Line cleared');courseMutation({recompute:true});}
-function addWpt(){const lbl=G('wLbl').value.trim()||`${CRS.wpts.length+1}`,lat=parseFloat(G('wLat').value),lon=parseFloat(G('wLon').value);if(isNaN(lat)||isNaN(lon)){toast('Need lat/lon');return;}CRS.wpts.push({label:lbl,lat,lon,rounding:'port'});if(CRS.activeMark<0)CRS.activeMark=0;['wLbl','wLat','wLon'].forEach(id=>G(id).value='');renderWptList();courseMutation();toast(`Mark ${lbl} added`);}
-function gpsToWpt(){if(NAV.lat===null){toast(sensorsOn?'Waiting for GPS fix…':'Tap Sensors first');return;}G('wLat').value=NAV.lat.toFixed(6);G('wLon').value=NAV.lon.toFixed(6);toast('GPS loaded');}
+function addWpt(){const lbl=G('wLbl').value.trim()||`${CRS.wpts.length+1}`,lat=parseFloat(G('wLat').value),lon=parseFloat(G('wLon').value);if(!courseV2ValidLat(lat)||!courseV2ValidLon(lon)){toast('Check latitude and longitude');return;}CRS.wpts.push({label:lbl,lat,lon,rounding:'port'});if(CRS.activeMark<0)CRS.activeMark=0;['wLbl','wLat','wLon'].forEach(id=>G(id).value='');renderWptList();courseMutation();toast(`Mark ${lbl} added`);}
+function gpsToWpt(){if(!liveFix()){toast(sensorsOn?'Waiting for GPS fix…':'Tap Sensors first');return;}G('wLat').value=NAV.lat.toFixed(6);G('wLon').value=NAV.lon.toFixed(6);toast('GPS loaded');}
 function clearWpts(){CRS.wpts=[];CRS.activeMark=-1;renderWptList();courseMutation();toast('Marks cleared');}
 function toggleRnd(i){const r=CRS.wpts[i].rounding;CRS.wpts[i].rounding=r==='port'?'stbd':r==='stbd'?'none':'port';renderWptList();courseMutation();}
 function deleteWpt(i){CRS.wpts.splice(i,1);if(CRS.activeMark>=CRS.wpts.length)CRS.activeMark=CRS.wpts.length-1;renderWptList();courseMutation();}
@@ -1310,7 +1347,24 @@ d.onclick=()=>setActiveMark(i);el.appendChild(d);});
 function toggleFinCustom(){G('finCustom').style.display=G('finMode').value==='custom'?'block':'none';}
 
 // ── DEMO ──────────────────────────────────────────────────
+let practicing=false;
+function enterPractice(){
+  if(RACE.on||RACE.finishedAt||TELEM.active){toast('Reset race and stop recording first');return false;}
+  if(COURSE_EDIT)cancelCourseEdit();
+  if(sensorsOn)stopSensors();
+  practicing=true;
+  G('exitPractice').hidden=false;
+  return true;
+}
+function practiceRace(){
+  if(RACE.on||RACE.finishedAt||TELEM.active)return toast('Reset race and stop recording first');
+  loadLR();
+  startDemo();
+  startGun(true);
+}
 function loadLR(){
+  if(!enterPractice())return;
+
   // Little River Inlet sausage course — wind 215°
   G('dLat').value='33.840754';G('dLon').value='-78.607820';
   G('dHdg').value='257';G('dSog').value='4.8';
@@ -1322,6 +1376,7 @@ function loadLR(){
   syncCourseFormFromState();courseMutation({recompute:true});toast('Little River sausage loaded — tap Start Demo');
 }
 function startDemo(){
+  if(!enterPractice())return;
   if(demoInt)clearInterval(demoInt);
   const lat=parseFloat(G('dLat').value)||33.8615;
   const lon=parseFloat(G('dLon').value)||-78.9810;
@@ -1344,7 +1399,7 @@ function startDemo(){
       NAV.lat+=0.0000085+Math.cos(demoT*0.3)*0.000002;
       NAV.lon+=Math.sin(demoT*0.5)*0.000004;
       NAV.sog=kfS.update(sog+Math.sin(demoT)*0.6);
-      NAV.gpsAt=Date.now();NAV.headingAt=Date.now();
+      NAV.gpsAt=Date.now();NAV.headingAt=Date.now();WIND.observedAt=Date.now();
       const rt=twd+Math.sin(demoT*0.12)*7;
       WIND.twd=kfW.update(rt);WIND.tws=tws+Math.sin(demoT*0.2)*1.5;
       WIND.hist.push({t:Date.now(),twd:rt,tws:WIND.tws});
@@ -1719,28 +1774,61 @@ function setMode(m,preserveTransient=false,persist=true){
 
 // ── GUN ───────────────────────────────────────────────────
 function selSeq(n){seqSel=n;['sq5','sq3','sq10','sq0'].forEach(id=>G(id).classList.remove('on'));const m={5:'sq5',3:'sq3',10:'sq10',0:'sq0'};if(m[n])G(m[n]).classList.add('on');G('customMinRow').style.display=n===0?'block':'none';}
-function startGun(){const m=seqSel===0?parseInt(G('customMins').value)||5:seqSel;RACE.epoch=Date.now()+m*60000;RACE.on=true;RACE.started=false;G('gunBar').classList.add('vis');if(gunInt)clearInterval(gunInt);gunInt=setInterval(tickGun,200);tickGun();G('btnTimer').classList.add('on');closeModal('mTimer');saveState();}
-function syncGun(){if(!RACE.on||!RACE.epoch)return;const rem=RACE.epoch-Date.now();RACE.epoch=Date.now()+Math.round(rem/60000)*60000;closeModal('mTimer');toast('Synced');saveState();}
-function stopGun(){if(gunInt)clearInterval(gunInt);gunInt=null;RACE.on=false;RACE.epoch=null;RACE.started=false;G('gunBar').className='gun-bar';G('btnTimer').classList.remove('on');saveState();}
+function resumeClock(){
+  clearInterval(gunInt);
+  gunInt=setInterval(tickGun,200);
+  G('btnTimer').classList.add('on');
+  tickGun();
+}
+function startGun(immediate=false){
+  const m=seqSel||Number(G('customMins').value);
+  if(!immediate&&(!Number.isInteger(m)||m<1||m>60))return toast('Enter 1–60 whole minutes');
+  if((RACE.on||RACE.finishedAt)&&!confirm('Replace the current clock and splits with a new race?'))return;
+  Object.assign(RACE,{epoch:Date.now()+(immediate?0:m*60000),on:true,started:false,finishedAt:null,splits:[]});
+  CRS.activeMark=CRS.wpts.length?0:-1;
+  closeModal('mTimer');
+  setMode('start');
+  resumeClock();
+  if(!immediate)refreshLeg();
+}
+function syncGun(){
+  if(!RACE.on||RACE.started)return toast('Start a countdown first');
+  const now=Date.now();
+  RACE.epoch=now+Math.max(0,Math.round((RACE.epoch-now)/60000))*60000;
+  closeModal('mTimer');tickGun();saveState();
+}
+function stopGun(){
+  if(!confirm('Reset the race clock and splits? Your course stays saved.'))return;
+  clearInterval(gunInt);gunInt=null;
+  Object.assign(RACE,{on:false,epoch:null,started:false,finishedAt:null,splits:[]});
+  CRS.activeMark=CRS.wpts.length?0:-1;
+  G('gunBar').className='gun-bar';
+  G('btnTimer').classList.remove('on');
+  closeModal('mResults');
+  setMode('start');refreshLeg();
+}
 function tickGun(){
   if(!RACE.on||!RACE.epoch)return;
-  const rem=RACE.epoch-Date.now(),bar=G('gunBar');
+  const now=Date.now(),rem=RACE.epoch-now,bar=G('gunBar');
+  G('btnSync').hidden=rem<=0;
   if(rem<=0){
-    G('gunTime').textContent='GO!';G('gunPhase').textContent='RACING';
-    bar.className='gun-bar vis go';
-    if(rem<-4000){
-      RACE.started=true;if(gunInt)clearInterval(gunInt);gunInt=null;RACE.on=false;RACE.epoch=null;
-      G('gunBar').className='gun-bar';G('btnTimer').classList.remove('on');setMode('race');saveState();
+    if(!RACE.started){
+      RACE.started=true;
+      if(!COURSE_EDIT&&!mapPlacement)setMode('race');
+      refreshLeg();
     }
+    G('gunTime').textContent=elapsedTime(now);
+    G('gunPhase').textContent=rem>-4000?'GO!':'ELAPSED';
+    bar.className='gun-bar vis go';
     return;
   }
-  const ts=Math.ceil(rem/1000),m=Math.floor(ts/60),s=ts%60;
-  G('gunTime').textContent=`${m}:${String(s).padStart(2,'0')}`;
+  const ts=Math.ceil(rem/1000);
+  G('gunTime').textContent=fmtT(ts);
+  G('gunPhase').textContent=ts<=10?'FINAL':'TO GUN';
   bar.className='gun-bar vis '+(ts<=60?'final':'prep');
-  G('gunPhase').textContent=ts>60?`${Math.ceil(ts/60)} MIN`:(ts<=10?'FINAL!':'1 MIN');
   dirty=true;
 }
-G('btnSync').onclick=()=>{if(!RACE.on||!RACE.epoch)return;const rem=RACE.epoch-Date.now();RACE.epoch=Date.now()+Math.round(rem/60000)*60000;toast('Synced');saveState();};
+G('btnSync').onclick=syncGun;
 
 // ── SENSORS ───────────────────────────────────────────────
 async function toggleSensors(){if(sensorsOn)stopSensors();else await startSensors();}
@@ -1751,12 +1839,19 @@ function openSensorsPanel(){
   panel.style.display='flex';
 }
 async function startSensors(){
+  if(practicing)return toast('Exit practice to use live sensors');
   // Mark the request active before awaiting iOS permission prompts so a second
   // tap stops this exact session instead of starting a duplicate GPS watch.
   sensorsOn=true;
   G('btnSensors').classList.add('on');
   ['pGPS','pHDG'].forEach(p=>pill(p,'warn'));
-  if('geolocation'in navigator)gpsW=navigator.geolocation.watchPosition(onGPS,()=>pill('pGPS','warn'),{enableHighAccuracy:true,maximumAge:1000,timeout:15000});
+  if('geolocation'in navigator)gpsW=navigator.geolocation.watchPosition(onGPS,error=>{
+    pill('pGPS','warn');
+    if(error.code===1){
+      stopSensors();
+      toast('GPS blocked · allow location in browser settings and retry');
+    }else toast('No GPS fix yet · check location signal');
+  },{enableHighAccuracy:true,maximumAge:1000,timeout:15000});
   else pill('pGPS','warn');
   if(window.DeviceOrientationEvent){
     if(typeof DeviceOrientationEvent.requestPermission==='function'){
@@ -1766,7 +1861,7 @@ async function startSensors(){
   }else pill('pHDG','warn');
   if(sensorsOn)toast('Sensors on');
 }
-function stopSensors(){if(gpsW!=null)navigator.geolocation.clearWatch(gpsW);gpsW=null;window.removeEventListener('deviceorientationabsolute',onOriA,true);window.removeEventListener('deviceorientation',onOriR,true);window.removeEventListener('devicemotion',onMotion,true);absOri=false;sensorsOn=false;G('btnSensors').classList.remove('on');['pGPS','pHDG'].forEach(p=>pill(p,''));kfH.reset();kfS.reset();kfLat.reset();kfLon.reset();_hdgBuf.length=0;imuAccBuf.length=0;toast('Sensors off');}
+function stopSensors(){if(gpsW!=null)navigator.geolocation.clearWatch(gpsW);gpsW=null;window.removeEventListener('deviceorientationabsolute',onOriA,true);window.removeEventListener('deviceorientation',onOriR,true);window.removeEventListener('devicemotion',onMotion,true);absOri=false;sensorsOn=false;NAV.gpsAt=null;NAV.gpsAcc=null;NAV.headingAt=null;dirty=true;G('btnSensors').classList.remove('on');['pGPS','pHDG'].forEach(p=>pill(p,''));kfH.reset();kfS.reset();kfLat.reset();kfLon.reset();_hdgBuf.length=0;imuAccBuf.length=0;toast('Sensors off');}
 function listenOri(){
   window.addEventListener('deviceorientationabsolute',onOriA,true);
   window.addEventListener('deviceorientation',onOriR,true);
@@ -1818,7 +1913,7 @@ function onOriR(e){
   let r=null;
   if(e.webkitCompassHeading!=null)r=e.webkitCompassHeading;
   else if(absOri)return;
-  else if(e.alpha!=null)r=(360-e.alpha+360)%360;
+  else if(e.absolute&&e.alpha!=null)r=(360-e.alpha+360)%360;
   if(r!=null){NAV.hdg=kfH.update(smoothHdg(r));NAV.headingAt=Date.now();pill('pHDG','ok');dirty=true;}}
 function onGPS(p){
   const t=Date.now(),rawLat=p.coords.latitude,rawLon=p.coords.longitude;
@@ -1827,8 +1922,18 @@ function onGPS(p){
   NAV.gpsSpeedRaw=p.coords.speed!=null?p.coords.speed*1.943844:null;
   NAV.gpsHeadingRaw=p.coords.heading!=null?p.coords.heading:null;
   const lat=kfLat.update(rawLat),lon=kfLon.update(rawLon);
-  if(NAV.pLat!=null){const dt=(t-NAV.pT)/1000;if(dt>0.4){const d=haversine(NAV.pLat,NAV.pLon,lat,lon);if(dt>=2&&dt<60){const rawSog=d/dt*3600*0.539957;if(rawSog<20)NAV.sog=kfS.update(d<3?0:rawSog);}NAV.cog=brng(NAV.pLat,NAV.pLon,lat,lon);if(!NAV.hdg)NAV.hdg=NAV.cog;}}
-  NAV.lat=lat;NAV.lon=lon;NAV.pLat=lat;NAV.pLon=lon;NAV.pT=t;NAV.gpsAt=t;
+  const dt=(t-NAV.pT)/1000;
+  if(Number.isFinite(NAV.gpsSpeedRaw)&&NAV.gpsSpeedRaw>=0)NAV.sog=kfS.update(NAV.gpsSpeedRaw);
+  if(Number.isFinite(NAV.gpsHeadingRaw))NAV.cog=NAV.gpsHeadingRaw;
+  if(NAV.pLat!=null&&dt>=2&&dt<60){
+    const d=haversine(NAV.pLat,NAV.pLon,lat,lon);
+    const speed=d/dt*1.943844;
+    if(NAV.gpsSpeedRaw==null&&speed<60)NAV.sog=kfS.update(d<3?0:speed);
+    if(NAV.gpsHeadingRaw==null&&d>=3)NAV.cog=brng(NAV.pLat,NAV.pLon,lat,lon);
+  }
+  if(NAV.pLat==null||dt>=2){NAV.pLat=lat;NAV.pLon=lon;NAV.pT=t;}
+  if(!NAV.headingAt||t-NAV.headingAt>10000)NAV.hdg=NAV.sog>0.5?NAV.cog:null;
+  NAV.lat=lat;NAV.lon=lon;NAV.gpsAt=p.timestamp||t;
   NAV.track.push({lat,lon,t});if(NAV.track.length>300)NAV.track.shift();
   pill('pGPS','ok');dirty=true;refreshOptPath();
 }
@@ -1840,7 +1945,7 @@ function routePackage(){
   return {
     app:'TACTICIAN',version:'07 REF CORE',savedAt:new Date().toISOString(),
     course:{pinA:CRS.pinA,pinB:CRS.pinB,finA:CRS.finA,finB:CRS.finB,wpts:CRS.wpts,activeMark:CRS.activeMark,tackDur:CRS.tackDur},
-    race:{on:RACE.on,epoch:RACE.epoch,started:RACE.started},
+    race:{on:RACE.on,epoch:RACE.epoch,started:RACE.started,finishedAt:RACE.finishedAt,splits:RACE.splits},
     wind:{twd:WIND.twd,tws:WIND.tws,fetchedAt:WIND.fetchedAt,observedAt:WIND.observedAt,src:WIND.src},
     polar:{table:polarTable,angles:polarAngles},
     nav:{lat:NAV.lat,lon:NAV.lon,hdg:NAV.hdg,sog:NAV.sog,cog:NAV.cog},
@@ -1855,12 +1960,15 @@ function applyRoutePackage(p,fromImport=false){
   if(Array.isArray(c.wpts))CRS.wpts=c.wpts;
   if(c.activeMark!=null)CRS.activeMark=c.activeMark;else if(CRS.wpts.length&&CRS.activeMark<0)CRS.activeMark=0;
   if(c.tackDur)CRS.tackDur=c.tackDur;
-  if(p.race){RACE.on=!!p.race.on;RACE.epoch=Number.isFinite(Number(p.race.epoch))?Number(p.race.epoch):null;RACE.started=!!p.race.started;}
-  if(p.wind){if(p.wind.twd!=null)WIND.twd=p.wind.twd;if(p.wind.tws!=null)WIND.tws=p.wind.tws;if(p.wind.fetchedAt)WIND.fetchedAt=p.wind.fetchedAt;if(p.wind.observedAt)WIND.observedAt=p.wind.observedAt;if(p.wind.src)WIND.src=p.wind.src;}
+  if(!fromImport&&p.race&&Number.isFinite(p.race.epoch)){
+    Object.assign(RACE,{on:!!p.race.on,epoch:p.race.epoch,started:!!p.race.started,
+      finishedAt:p.race.finishedAt||null,splits:Array.isArray(p.race.splits)?p.race.splits:[]});
+  }
+  if(fromImport)CRS.activeMark=CRS.wpts.length?0:-1;
+  if(p.wind&&p.wind.src!=='Demo'){if(p.wind.twd!=null)WIND.twd=p.wind.twd;if(p.wind.tws!=null)WIND.tws=p.wind.tws;if(p.wind.fetchedAt)WIND.fetchedAt=p.wind.fetchedAt;if(p.wind.observedAt)WIND.observedAt=p.wind.observedAt;if(p.wind.src)WIND.src=p.wind.src;}
   if(p.twd!=null)WIND.twd=p.twd;if(p.tws!=null)WIND.tws=p.tws;
   const pol=p.polar||{};if(pol.table){polarTable=pol.table;const angs=Object.keys(pol.table).map(Number).sort((a,b)=>a-b);buildPolarDOM(angs.map(a=>[a,...pol.table[a]]));}
   if(pol.angles)polarAngles=pol.angles;
-  const nav=p.nav;if(nav&&fromImport){['lat','lon','hdg','sog','cog'].forEach(k=>{if(nav[k]!=null)NAV[k]=nav[k];});}
   const st=p.settings||{};
   if(st.dynSrcs&&st.dynSrcs.length){WSRCS.length=0;WSRCS.push({id:'openmeteo',name:'Open-Meteo',info:'NWP model · updates every fetch'});st.dynSrcs.forEach(s=>WSRCS.push(s));WSRCS.push({id:'manual',name:'Manual Entry',info:'Enter direction and speed below'});}
   if(st.windSrcIdx!=null)windSrcIdx=st.windSrcIdx;
@@ -1880,17 +1988,16 @@ function applyRoutePackage(p,fromImport=false){
   }
   renderWptList();renderWsrcList();dirty=true;refreshOptPath();return true;
 }
-function saveState(){try{localStorage.setItem(LS,JSON.stringify(routePackage()));}catch(e){}}
+function saveState(){if(practicing||COURSE_EDIT)return;try{localStorage.setItem(LS,JSON.stringify(routePackage()));}catch(e){}}
 function loadState(){
   try{
     const raw=localStorage.getItem(LS);if(!raw)return;const p=JSON.parse(raw);
     applyRoutePackage(p,false);
-    if(p.nav&&!NAV.lat){['lat','lon','hdg','sog','cog'].forEach(k=>{if(p.nav[k]!=null)NAV[k]=p.nav[k];});}
     if((p.settings||{}).imuCal&&p.settings.imuCal.calibrated){setTimeout(()=>{const cb=G('calBtn');if(cb){cb.style.background='var(--green)';cb.style.color='var(--ink)';cb.textContent='IMU CAL ✓';}},500);}
     const restoredMode=((p.settings||{}).mode&&['plan','start','race'].includes(p.settings.mode))?p.settings.mode:'start';
     setMode(restoredMode,true);
     if(RACE.on&&RACE.epoch){
-      if(gunInt)clearInterval(gunInt);gunInt=setInterval(tickGun,200);G('gunBar').classList.add('vis');G('btnTimer').classList.add('on');tickGun();
+      resumeClock();
     }
     dirty=true;refreshOptPath();toast('Session restored');
   }catch(e){console.warn('loadState failed',e);}
@@ -1910,6 +2017,7 @@ function exportRoute(){
 }
 function importRouteClick(){const f=G('routeImportFile');if(f){f.value='';f.click();}}
 function handleRouteImport(ev){
+  if(RACE.on||RACE.finishedAt)return toast('Reset the race before replacing its course');
   const file=ev.target.files&&ev.target.files[0];if(!file)return;
   const r=new FileReader();
   r.onload=()=>safeRun('importRoute',()=>{const p=JSON.parse(r.result);if(!applyRoutePackage(p,true)){toast('Import failed');return;}const session=COURSE_EDIT;COURSE_EDIT=null;saveState();closeModal('mCourse');restoreCourseAuxPanel(session);scheduleCourseRecompute('route-import');toast('Route imported');});
@@ -2253,10 +2361,18 @@ function updateSensorPanel(){
 }
 // Freshness changes even when no new event arrives. Keep the confidence pills
 // honest without forcing a full chart redraw every second.
-setInterval(()=>{if(!document.hidden)safeRun('sensorFreshness',updateSensorPanel);},1000);
+setInterval(()=>{if(!document.hidden)dirty=true;},1000);
 function renderFrame(){
   updateStartUI();
   updateRaceUI();
+  const compass=NAV.headingAt&&Date.now()-NAV.headingAt<=10000;
+  const bearing=compass?NAV.hdg:liveFix()&&NAV.sog>0.5?NAV.cog:null;
+  for(const id of ['rHDG','sHDG']){
+    const field=G(id);
+    field.textContent=bearing==null?'—':Math.round(bearing)%360+'°';
+    field.nextElementSibling.textContent=compass||bearing==null?'HDG':'COG';
+  }
+  if(!compass)G('rTWA').textContent=G('sTWA').textContent='—';
   updateSensorPanel();
   if(appMode==='race')renderChart();
   if(appMode==='start'){drawLineChart();drawShiftGraph();}
@@ -2266,7 +2382,18 @@ function renderFrame(){
 // ── START MODE UI ─────────────────────────────────────────
 function updateStartUI(){
   if(appMode!=='start')return;
-  const m=startMetrics();
+  const m=liveFix()?startMetrics():null;
+  G('setupGps').textContent=liveFix()?'GPS ready · ±'+Math.round(NAV.gpsAcc)+' m':sensorsOn?'Waiting for GPS · sensors':'Enable GPS';
+  G('welcome').hidden=!!(CRS.pinA&&CRS.pinB)||RACE.on;
+  const action=G('nextAction');
+  action.hidden=!G('welcome').hidden;
+  const step=!CRS.pinA||!CRS.pinB||!CRS.wpts.length?['Set course','mCourse']:
+    !liveFix()?[sensorsOn?'Waiting for GPS · check sensors':'Enable GPS','gps']:
+    !WIND.tws||WIND.src?.startsWith('PLAN-')||isWindStale()?['Update wind','mWind']:
+    RACE.on?[RACE.started?'Return to race':'Countdown running','race']:['Set start timer','mTimer'];
+  action.textContent=step[0];
+  action.hidden||=step[1]==='race'&&!RACE.started;
+  action.onclick=()=>step[1]==='gps'?(sensorsOn?openSensorsPanel():startSensors()):step[1]==='race'?setMode('race'):openModal(step[1]);
   // START v2 labels: target-intercept instrument, not old line TTL schematic.
   const ttlLbl=G('tsTTL')&&G('tsTTL').parentElement.querySelector('.tsl'); if(ttlLbl)ttlLbl.textContent='TTS';
   const ttlSub=G('tsTTL')&&G('tsTTL').parentElement.querySelector('.tss'); if(ttlSub)ttlSub.textContent='time to start point';
@@ -2274,10 +2401,10 @@ function updateStartUI(){
   const distLbl=G('tsCOMMIT')&&G('tsCOMMIT').parentElement.querySelector('.tsl'); if(distLbl)distLbl.textContent='DIST';
   const distSub=G('tsCOMMIT')&&G('tsCOMMIT').parentElement.querySelector('.tss'); if(distSub)distSub.textContent='distance to start point';
 
-  if(m&&isFinite(m.ttl)){G('tsTTL').textContent=fmtT(m.ttl);G('tsTTL').className='tsv hi';}
+  if(m&&Number.isFinite(m.ttl)){G('tsTTL').textContent=fmtT(m.ttl);G('tsTTL').className='tsv hi';}
   else{G('tsTTL').textContent='--:--';G('tsTTL').className='tsv hi';}
 
-  if(m&&isFinite(m.burn)){
+  if(m&&Number.isFinite(m.burn)&&RACE.on&&!RACE.started){
     G('tsBURN').textContent=(m.burn>=0?'+':'')+fmtT(m.burn);
     G('tsBURN').className='tsv '+(m.burn<0?'crit':m.burn<12?'warn':'ok');
     G('tsBurnSub').textContent=m.burn>=0?'early / kill':'late / build';
@@ -2291,7 +2418,7 @@ function updateStartUI(){
 
   // Sensor/wind strip remains useful but secondary.
   G('sHDG').textContent=NAV.hdg!=null?Math.round(NAV.hdg)+'°':'---';
-  G('sSOG').textContent=NAV.sog.toFixed(1);
+  G('sSOG').textContent=liveFix()?NAV.sog.toFixed(1):'—';
   G('sTWA').textContent=(WIND.twd!=null&&NAV.hdg!=null)?Math.round(Math.abs(angDiff(WIND.twd,NAV.hdg)))+'°':'---';
   G('wrDir').textContent=WIND.twd!=null?Math.round(WIND.twd)+'°':'---';
   G('wrSpd').textContent=WIND.tws!=null?WIND.tws.toFixed(1)+'kt':'--kt';
@@ -2366,7 +2493,7 @@ function updateRaceUI(){
   }
   // Secondary
   G('rHDG').textContent=NAV.hdg!=null?Math.round(NAV.hdg)+'°':'---';
-  G('rSOG').textContent=NAV.sog.toFixed(1);
+  G('rSOG').textContent=liveFix()?NAV.sog.toFixed(1):'—';
   G('rTWA').textContent=(WIND.twd!=null&&NAV.hdg!=null)?Math.abs(Math.round(angDiff(WIND.twd,NAV.hdg)))+'° '+(angDiff(WIND.twd,NAV.hdg)<0?'S':'P'):'---';
   G('rVMG').textContent=tac?tac.bestVMG.toFixed(1):'--';
   // Wind badge
@@ -2414,7 +2541,7 @@ function drawLineChart(){
   if(!CRS.pinA||!CRS.pinB){hint.style.display='block';x.restore();return;}
   hint.style.display='none';
 
-  const m=startMetrics();
+  const m=liveFix()?startMetrics():null;
   const pts=[CRS.pinA,CRS.pinB];
   if(m&&m.target)pts.push(m.target);
   if(NAV.lat!=null)pts.push({lat:NAV.lat,lon:NAV.lon});
@@ -2671,7 +2798,7 @@ function renderChartCore(){
   });
   // Finish
   const fa=CRS.finA??CRS.pinA,fb2=CRS.finB??CRS.pinB;
-  if(fa&&fb2&&CRS.activeMark===CRS.wpts.length-1){
+  if(fa&&fb2&&CRS.activeMark>=CRS.wpts.length-1){
     const fpa=pp(fa.lat,fa.lon),fpb=pp(fb2.lat,fb2.lon);
     ctxM.strokeStyle='rgba(74,158,255,0.8)';ctxM.lineWidth=2.5;ctxM.setLineDash([6,4]);
     ctxM.beginPath();ctxM.moveTo(fpa.x,fpa.y);ctxM.lineTo(fpb.x,fpb.y);ctxM.stroke();ctxM.setLineDash([]);
@@ -2796,11 +2923,11 @@ function openEdit(type, idx){
   popup.classList.add('open');
 }
 function closeEdit(){G('editPopup').classList.remove('open');_editTarget=null;}
-function gpsToEdit(){if(NAV.lat===null){toast(sensorsOn?'Waiting for GPS…':'Tap Sensors first');return;}G('editLat').value=NAV.lat.toFixed(6);G('editLon').value=NAV.lon.toFixed(6);}
+function gpsToEdit(){if(!liveFix()){toast(sensorsOn?'Waiting for GPS…':'Tap Sensors first');return;}G('editLat').value=NAV.lat.toFixed(6);G('editLon').value=NAV.lon.toFixed(6);}
 function saveEditMark(){
   if(!_editTarget)return;
   const lat=parseFloat(G('editLat').value),lon=parseFloat(G('editLon').value);
-  if(isNaN(lat)||isNaN(lon)){toast('Need lat/lon');return;}
+  if(!courseV2ValidLat(lat)||!courseV2ValidLon(lon)){toast('Check latitude and longitude');return;}
   const {type,idx}=_editTarget;
   if(type==='pinA')CRS.pinA={lat,lon};
   else if(type==='pinB')CRS.pinB={lat,lon};
@@ -3068,7 +3195,7 @@ function armPlanStartTap(){
   beginMapPlacement('planStart','plan');
 }
 function gpsToPlanStart(){
-  if(NAV.lat==null||NAV.lon==null){toast('No GPS position');return;}
+  if(!liveFix()){toast('No fresh GPS position');return;}
   PLAN.start={lat:NAV.lat,lon:NAV.lon,label:'GPS/custom'};
   G('pStartLat').value=NAV.lat.toFixed(6);G('pStartLon').value=NAV.lon.toFixed(6);
   setPlanStartMode('custom');saveState();dirty=true;toast('Plan start set from GPS');
@@ -3088,6 +3215,7 @@ function planStartPoint(){
     if(PLAN.start&&PLAN.start.lat!=null) return {lat:PLAN.start.lat,lon:PLAN.start.lon,label:PLAN.start.label||'Custom'};
   }
   if(CRS.pinA&&CRS.pinB){const m=midLL(CRS.pinA,CRS.pinB);return {lat:m.lat,lon:m.lon,label:'Mid line'};}
+  if(gunGone&&!liveFix())return null;
   if(NAV.lat!=null&&NAV.lon!=null) return {lat:NAV.lat,lon:NAV.lon,label:'GPS fallback'};
   return null;
 }
@@ -4011,14 +4139,7 @@ const REPLAN_CFG={
 };
 const REPLAN_STATE={lastAt:0,lastReason:'none',lastTwd:null,lastTws:null,windShiftStart:null,lastOrigin:null,lastXte:null};
 
-function activeSolutionTargets(){
-  const targets=[];
-  const startIdx=Math.max(0,CRS.activeMark||0);
-  for(let i=startIdx;i<CRS.wpts.length;i++)targets.push({...CRS.wpts[i],kind:'mark',idx:i});
-  const fin=finishTarget(PLAN&&PLAN.optFinish?PLAN.optFinish:null);
-  if(fin&&targets.length)targets.push({...fin,kind:'finish'});
-  return targets;
-}
+function activeSolutionTargets(){return courseTargets();}
 function activeSolutionOrigin(preferPlanStart=false){
   const gunGone = RACE.started || (raceIsStarted&&raceIsStarted());
   const preGunFirstLeg = CRS.activeMark===0 && CRS.pinA && CRS.pinB && !gunGone;
@@ -4026,10 +4147,11 @@ function activeSolutionOrigin(preferPlanStart=false){
     const p = (typeof raceStartLineOrigin==='function') ? raceStartLineOrigin() : (typeof planStartPoint==='function'?planStartPoint():null);
     if(p) return {...p,mode:'prestart-line'};
   }
-  if(preferPlanStart){
+  if(preferPlanStart&&!gunGone){
     const ps = (typeof planStartPoint==='function') ? planStartPoint() : null;
     if(ps) return {...ps,mode:'plan-start'};
   }
+  if(gunGone&&!liveFix())return null;
   if(NAV.lat!=null&&NAV.lon!=null) return {lat:NAV.lat,lon:NAV.lon,label:'GPS',mode:'gps'};
   const ps = (typeof planStartPoint==='function') ? planStartPoint() : null;
   if(ps) return {...ps,mode:'plan-start-fallback'};
@@ -4054,7 +4176,7 @@ function shouldReplanActiveSolution(origin,targets,reason,force){
   const hardKey=solutionHardKeyFor(targets);
   const old=ACTIVE_RACE_SOLUTION;
   if(force)return {yes:true,reason:reason||'force'};
-  if(!old)return {yes:true,reason:reason||'initial'};
+  if(!old||old.origin?.mode!==origin.mode)return {yes:true,reason:reason||'initial'};
   if(hardKey!==ACTIVE_SOLUTION_LAST_HARD_KEY)return {yes:true,reason:'course_or_mark_changed'};
   if(reason && reason!=='refresh')return {yes:true,reason};
 
@@ -4160,15 +4282,6 @@ refreshOptPath = function(){
     if(COURSE_EDIT)return optPath;
     const tgt=activeMark();
     if(!tgt){optPath=[];ACTIVE_RACE_SOLUTION=null;return optPath;}
-    if(NAV.lat!==null&&NAV.lon!==null){
-      const dToActive=haversine(NAV.lat,NAV.lon,tgt.lat,tgt.lon);
-      if(dToActive<30&&CRS.activeMark<CRS.wpts.length-1){
-        CRS.activeMark++;
-        const next=CRS.wpts[CRS.activeMark];
-        toast('Auto-advance → Mark '+next.label);
-        saveState();dirty=true;
-      }
-    }
     const sol=computeActiveRaceSolution('refresh',false,false);
     return sol&&sol.path?sol.path:[];
   },[]);
@@ -4290,6 +4403,7 @@ function planWindSnapshot(){
   return {twd: Number.isFinite(Number(w.twd))?Number(w.twd):215, tws: Number.isFinite(Number(w.tws))?Number(w.tws):10};
 }
 function applyPlanWindToGlobal(){
+  if(WIND.src&&!WIND.src.startsWith('PLAN-'))return;
   const w=planWindSnapshot();
   WIND.twd=w.twd; WIND.tws=w.tws; WIND.fetchedAt=Date.now(); WIND.observedAt=Date.now(); WIND.src='PLAN-'+(PLAN.windMode||'fixed').toUpperCase();
   return w;
@@ -4376,11 +4490,11 @@ function trustCoreSettings(){
 }
 function currentRecommendationTrust(){
   const now=Date.now();
-  const gpsAt=NAV.gpsAt||(WIND.src==='Demo'?now:null);
+  const gpsAt=NAV.gpsAt;
   const headingAt=NAV.headingAt||(WIND.src==='Demo'?now:null);
-  const windAtMs=WIND.observedAt||WIND.fetchedAt;
+  const windAtMs=WIND.src?.startsWith('PLAN-')&&RACE.started?null:WIND.observedAt||WIND.fetchedAt;
   const result=TacticianCore.recommendationConfidence({
-    gpsAccuracyMeters:WIND.src==='Demo'?(NAV.gpsAcc||3):NAV.gpsAcc,
+    gpsAccuracyMeters:gpsAt?NAV.gpsAcc:null,
     gpsAgeSeconds:gpsAt?(now-gpsAt)/1000:NaN,
     windAgeSeconds:windAtMs?(now-windAtMs)/1000:NaN,
     headingAgeSeconds:headingAt?(now-headingAt)/1000:NaN,
@@ -4503,7 +4617,7 @@ runPlanAnalysis = function(){
 };
 
 // ── INIT ──────────────────────────────────────────────────
-G('polarPreset').value='hobie18';loadPolarPreset();commitPolar();
+G('polarPreset').value='hobie18';loadPolarPreset();commitPolar(false);
 loadState();
 G('mapBtn').classList.toggle('on',VIEW.map);
 G('mapBtn').textContent=VIEW.map?'MAP ON':'MAP';
