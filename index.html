@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/tactician.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/tactician.svg">
-  <link rel="stylesheet" href="./src/styles/legacy.css?v=helm-1">
+  <link rel="stylesheet" href="./src/styles/legacy.css?v=helm-2">
 </head>
 <body>
 <div class="app">
@@ -53,9 +53,9 @@
       <button id="setupGps" onclick="sensorsOn?openSensorsPanel():startSensors()">Enable GPS</button>
       <button onclick="practiceRace()">Try Little River</button>
     </section>
-    <button id="nextAction" hidden></button>
     <div class="lc-hint" id="lcHint">1 SET PINS · 2 SET WIND · 3 START TIMER</div>
   </div>
+  <button id="nextAction" hidden></button>
   <div class="time-strip">
     <div class="ts"><div class="tsv hi" id="tsTTL">--:--</div><div class="tsl">TTL</div><div class="tss">time to line</div></div>
     <div class="ts"><div class="tsv warn" id="tsBURN">--:--</div><div class="tsl">BURN</div><div class="tss" id="tsBurnSub">&#177; time</div></div>
@@ -607,9 +607,9 @@
 
   <script defer src="./src/generated/tactician-core.js"></script>
   <script defer src="./src/legacy/runtime-state.js"></script>
-  <script defer src="./src/legacy/app-1.js?v=helm-1"></script>
+  <script defer src="./src/legacy/app-1.js?v=helm-2"></script>
   <script defer src="./src/legacy/app-2.js"></script>
-  <script defer src="./src/legacy/app-3.js"></script>
+  <script defer src="./src/legacy/app-3.js?v=helm-2"></script>
   <script defer src="./src/services/pwa.js"></script>
 </body>
 </html>

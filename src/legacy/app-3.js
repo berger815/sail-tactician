@@ -95,7 +95,7 @@ saveCourse=function(){
       toast('Need valid coordinates for both finish pins');return;
     }
     for(const [a,b] of [[CRS.pinA,CRS.pinB],[CRS.finA,CRS.finB]]){
-      if(a&&b&&a.lat===b.lat&&a.lon===b.lon){toast('Line ends must be different');return;}
+      if(a&&b&&!usableLine(a,b)){toast('Place line ends at least 2 m apart');return;}
     }
     PLAN.optFinish=null;
     PLAN.optStart=null;

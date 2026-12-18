@@ -442,7 +442,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 #welcome button,#nextAction,#undoRound,#exitPractice,.gun-btn{font:700 13px system-ui;border:1px solid #3b7083;background:#0a2131;color:#ceebfc;min-height:44px;border-radius:7px;cursor:pointer;padding:0 11px}
 #welcome button{width:min(100%,290px);font-size:15px}
 #welcome button:first-of-type,#nextAction,.mark-adv #maBtnV:enabled{background:var(--teal);color:#03171a;border-color:transparent}
-#nextAction{position:absolute;bottom:6px;left:50%;transform:translateX(-50%);white-space:nowrap}
+#nextAction{flex:none;margin:4px 10px;font-size:15px}
 #exitPractice{background:#ffbf54;color:#241507;border:0;border-radius:0;flex-shrink:0}
 #markAdv{gap:6px;padding:8px}
 #markAdv .ma-info{flex:1;min-width:0;overflow-wrap:anywhere}

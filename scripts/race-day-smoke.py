@@ -22,7 +22,22 @@ with sync_playwright() as pw:
     assert js("practicing && !localStorage.getItem(LS)")
     click("#exitPractice")
     page.wait_for_selector("#welcome")
+    # GPS-first startup, before any course or wind, then one pin and a
+    # near-coincident pair captured at the same location.
+    js("onGPS({coords:{latitude:33.84,longitude:-78.61,accuracy:5,speed:0,heading:null},timestamp:Date.now()});renderFrame()")
+    assert js("liveFix() && !startMetrics() && !G('welcome').hidden")
     click("#welcome button:first-of-type")
+    js("gpsToPin('A');renderFrame()")
+    assert js("!startMetrics() && getBounds()!==null")
+    js("G('cBLon').value=-78.609999;G('cBLat').value=33.84;syncCourseDraftFromForm();renderFrame();saveCourse()")
+    assert js("!!COURSE_EDIT && !startMetrics() && G('tsCOMMIT').textContent==='--'")
+    assert js("G('nextAction').textContent.includes('too close')")
+    js("G('cBLon').value=-78.60;syncCourseDraftFromForm();saveCourse();renderFrame()")
+    assert js("G('wtvEl').textContent==='NO DATA' && G('ctsApp').textContent==='---°'")
+    assert js("G('nextAction').getBoundingClientRect().top>=G('cvLC').getBoundingClientRect().bottom")
+    click("#nextAction")
+    assert js("G('mCourse-marks').classList.contains('on')")
+    js("mTab('mCourse','line')")
     for field, value in dict(cALat=33.84,cALon=-78.61,cBLat=33.84,cBLon=-78.60).items():
         page.fill("#"+field,str(value))
     click("#mCourse .mtab:nth-child(2)")

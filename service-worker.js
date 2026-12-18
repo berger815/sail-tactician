@@ -1,11 +1,11 @@
 'use strict';
 
-const CACHE_NAME='tactician-shell-helm-1';
+const CACHE_NAME='tactician-shell-helm-2';
 const SHELL=[
   './','./index.html','./manifest.webmanifest',
   './icons/tactician.svg',
-  './src/styles/legacy.css?v=helm-1','./src/generated/tactician-core.js',
-  './src/legacy/runtime-state.js','./src/legacy/app-1.js?v=helm-1','./src/legacy/app-2.js','./src/legacy/app-3.js',
+  './src/styles/legacy.css?v=helm-2','./src/generated/tactician-core.js',
+  './src/legacy/runtime-state.js','./src/legacy/app-1.js?v=helm-2','./src/legacy/app-2.js','./src/legacy/app-3.js?v=helm-2',
   './src/services/pwa.js'
 ];
 

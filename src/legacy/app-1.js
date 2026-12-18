@@ -1101,7 +1101,12 @@ function startPostInstructionFromTarget(tgt){
   const hdg=brng(tgt.lat,tgt.lon,m1.lat,m1.lon);
   return {hdg,tack:'reach',spd:pBSP(angDiff(WIND.twd,hdg),WIND.tws||10)||0,leg:classifyLeg(hdg),path:[tgt,m1]};
 }
+// Match the two-metre minimum used by the core line analysis.
+function usableLine(a,b){
+  return !!(a&&b&&TacticianCore.distanceMeters(a,b)>=2);
+}
 function startMetrics(){
+  if(!usableLine(CRS.pinA,CRS.pinB))return null;
   const tgt=startTargetPoint();
   if(!tgt||NAV.lat===null||NAV.lon===null)return null;
   const brgToStart=brng(NAV.lat,NAV.lon,tgt.lat,tgt.lon);
@@ -2387,13 +2392,24 @@ function updateStartUI(){
   G('welcome').hidden=!!(CRS.pinA&&CRS.pinB)||RACE.on;
   const action=G('nextAction');
   action.hidden=!G('welcome').hidden;
-  const step=!CRS.pinA||!CRS.pinB||!CRS.wpts.length?['Set course','mCourse']:
+  const step=!CRS.pinA||!CRS.pinB?['Set start line','mCourse']:
+    !usableLine(CRS.pinA,CRS.pinB)?['Pins too close · reset start line','mCourse']:
+    !CRS.wpts.length?['Add first mark','marks']:
     !liveFix()?[sensorsOn?'Waiting for GPS · check sensors':'Enable GPS','gps']:
     !WIND.tws||WIND.src?.startsWith('PLAN-')||isWindStale()?['Update wind','mWind']:
     RACE.on?[RACE.started?'Return to race':'Countdown running','race']:['Set start timer','mTimer'];
   action.textContent=step[0];
   action.hidden||=step[1]==='race'&&!RACE.started;
-  action.onclick=()=>step[1]==='gps'?(sensorsOn?openSensorsPanel():startSensors()):step[1]==='race'?setMode('race'):openModal(step[1]);
+  action.onclick=()=>{
+    const target=step[1];
+    if(target==='gps')return sensorsOn?openSensorsPanel():startSensors();
+    if(target==='race')return setMode('race');
+    if(target==='marks'||target==='mCourse'){
+      openModal('mCourse');
+      return mTab('mCourse',target==='marks'?'marks':'line');
+    }
+    openModal(target);
+  };
   // START v2 labels: target-intercept instrument, not old line TTL schematic.
   const ttlLbl=G('tsTTL')&&G('tsTTL').parentElement.querySelector('.tsl'); if(ttlLbl)ttlLbl.textContent='TTS';
   const ttlSub=G('tsTTL')&&G('tsTTL').parentElement.querySelector('.tss'); if(ttlSub)ttlSub.textContent='time to start point';
@@ -2424,20 +2440,20 @@ function updateStartUI(){
   G('wrSpd').textContent=WIND.tws!=null?WIND.tws.toFixed(1)+'kt':'--kt';
   const age=windAge();G('wrAge').textContent=age;G('wrAge').className='wr-age'+(isWindStale()?' stale':'');
   const tr=windTrend(),tv=G('wtvEl'),tl=G('wtlEl'),tn=G('wtnEl');
-  if(tr.t==='NO DATA'||tr.t==='STEADY'){tv.textContent='STEADY';tv.className='wtv steady';tl.textContent='SHIFT';}
+  if(tr.t==='NO DATA'||tr.t==='STEADY'){tv.textContent=tr.t;tv.className='wtv steady';tl.textContent='SHIFT';}
   else if(tr.t==='LEFT'){tv.textContent=`←${tr.d}°`;tv.className='wtv lift';tl.textContent='LEFT';}
   else{tv.textContent=`→${tr.d}°`;tv.className='wtv hdr';tl.textContent='RIGHT';}
   const sn=shiftNote();tn.textContent=sn==='STEADY'?'':sn;
 
   // Left cell: heading to target start point.
-  if(m&&Number.isFinite(m.brgToStart)){
+  if(m&&m.distM>Math.max(1,NAV.gpsAcc)&&Number.isFinite(m.brgToStart)){
     G('ctsApp').textContent=Math.round(m.brgToStart)+'°';
     const at=G('ctsTApp');
     const err=m.steerErr;
     at.textContent=Number.isFinite(err)?(Math.abs(err)<4?'ON COURSE':(err>0?'TURN RIGHT ':'TURN LEFT ')+Math.abs(Math.round(err))+'°'):'TARGET';
     at.className='cts-tack '+(!Number.isFinite(err)||Math.abs(err)<8?'stbd':'port');
     G('ctsSApp').textContent=(m.target.label||'Start point')+' · '+m.approachSpd.toFixed(1)+'kt calc';
-  }else{G('ctsApp').textContent='---°';G('ctsTApp').textContent='--';G('ctsTApp').className='cts-tack none';G('ctsSApp').textContent='set line/GPS';}
+  }else{G('ctsApp').textContent='---°';G('ctsTApp').textContent='--';G('ctsTApp').className='cts-tack none';G('ctsSApp').textContent=m?'within GPS accuracy':'set line/GPS';}
 
   // Right cell: post-start race heading to first waypoint — same idea as Race mode.
   const ps=m&&m.post;
@@ -2556,7 +2572,7 @@ function drawLineChart(){
   x.strokeStyle='rgba(0,212,170,0.06)';x.lineWidth=1;
   for(let gx=0;gx<W;gx+=38){x.beginPath();x.moveTo(gx,0);x.lineTo(gx,H);x.stroke();}
   for(let gy=0;gy<H;gy+=38){x.beginPath();x.moveTo(0,gy);x.lineTo(W,gy);x.stroke();}
-  x.fillStyle='rgba(0,212,170,0.45)';x.font='bold 10px var(--mono)';x.textAlign='left';x.textBaseline='top';x.fillText('N↑ START V2',7,7);
+  x.fillStyle='rgba(0,212,170,0.45)';x.font='bold 10px var(--mono)';x.textAlign='left';x.textBaseline='top';x.fillText('N↑',7,7);
 
   // wind vector
   if(WIND.twd!=null){
@@ -2614,19 +2630,7 @@ function drawLineChart(){
     x.shadowBlur=0;x.fillStyle='white';x.beginPath();x.arc(0,-2,2,0,2*Math.PI);x.fill();x.restore();
   }
 
-  // status box
-  if(m){
-    const lines=[
-      'TARGET '+(m.target.label||'START'),
-      'HDG TO START '+Math.round(m.brgToStart)+'°',
-      'POST-START '+(m.post?Math.round(m.post.hdg)+'°':'--'),
-      'DIST '+(m.distM<1000?Math.round(m.distM)+'m':(m.distM/1852).toFixed(2)+'nm')+'  TIME '+(isFinite(m.ttl)?fmtT(m.ttl):'--')
-    ];
-    const bw=170,bh=lines.length*13+10,bx=7,by=H-bh-7;
-    x.fillStyle='rgba(3,8,15,0.78)';x.strokeStyle='rgba(0,212,170,0.28)';x.lineWidth=1;x.beginPath();x.rect(bx,by,bw,bh);x.fill();x.stroke();
-    x.font='8px var(--mono)';x.textAlign='left';x.textBaseline='top';
-    lines.forEach((t,i)=>{x.fillStyle=i===0?'#00d4aa':'rgba(204,224,240,0.86)';x.fillText(t,bx+7,by+6+i*13);});
-  }
+  // Timing and instructions are displayed once, outside the chart.
   x.restore();
 }
 // ── SHIFT GRAPH ───────────────────────────────────────────
@@ -3215,8 +3219,7 @@ function planStartPoint(){
     if(PLAN.start&&PLAN.start.lat!=null) return {lat:PLAN.start.lat,lon:PLAN.start.lon,label:PLAN.start.label||'Custom'};
   }
   if(CRS.pinA&&CRS.pinB){const m=midLL(CRS.pinA,CRS.pinB);return {lat:m.lat,lon:m.lon,label:'Mid line'};}
-  if(gunGone&&!liveFix())return null;
-  if(NAV.lat!=null&&NAV.lon!=null) return {lat:NAV.lat,lon:NAV.lon,label:'GPS fallback'};
+  if(liveFix())return {lat:NAV.lat,lon:NAV.lon,label:'GPS fallback'};
   return null;
 }
 
