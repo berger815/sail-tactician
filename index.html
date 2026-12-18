@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/tactician.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/tactician.svg">
-  <link rel="stylesheet" href="./src/styles/legacy.css?v=helm-3">
+  <link rel="stylesheet" href="./src/styles/legacy.css?v=helm-4">
 </head>
 <body>
 <div class="app">
@@ -22,7 +22,7 @@
   <div class="logo">TACTICIAN</div><div class="build-label">RACE DAY</div>
   <div class="pills">
     <div class="pill" id="pGPS"><div class="pdot"></div>GPS</div>
-    <div class="pill" id="pHDG"><div class="pdot"></div>HDG</div>
+    <div class="pill" id="pHDG" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' ')openSensorsPanel()" onclick="openSensorsPanel()"><div class="pdot"></div>HDG</div>
     <div class="pill" id="pWND"><div class="pdot"></div>WND</div>
   </div>
   <div class="mode-tog">
@@ -45,6 +45,12 @@
 <div class="mode-start" id="modeStart">
   <div class="line-chart">
     <canvas id="cvLC"></canvas>
+    <div class="chart-tools">
+      <button id="startBase" onclick="toggleMap()">Map on</button>
+      <button id="startFit" onclick="lineOnly=!lineOnly;dirty=true">Full course</button>
+      <button class="expandMap" onclick="expandMap()">Expand</button>
+    </div>
+    <div class="tile-note" id="startTiles"></div>
     <section id="welcome">
       <div>RACE SETUP</div>
       <strong>Ready for the start?</strong>
@@ -61,7 +67,7 @@
     <div class="ts"><div class="tsv warn" id="tsBURN">--:--</div><div class="tsl">BURN</div><div class="tss" id="tsBurnSub">&#177; time</div></div>
     <div class="ts"><div class="tsv" id="tsCOMMIT">--:--</div><div class="tsl">COMMIT</div><div class="tss">go for line</div></div>
   </div>
-  <div class="wind-row">
+  <div class="wind-row" onclick="openModal('mWind')">
     <div class="wr-main">
       <div class="wr-dir" id="wrDir">---</div>
       <div class="wr-spd" id="wrSpd">--kt</div>
@@ -75,7 +81,7 @@
       <div class="wtn" id="wtnEl"></div>
     </div>
   </div>
-  <div style="flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:5px 14px;background:var(--ink);border-bottom:1px solid var(--tealring)">
+  <div class="live-row" style="flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:5px 14px;background:var(--ink);border-bottom:1px solid var(--tealring)">
     <div style="display:flex;align-items:baseline;gap:6px">
       <span style="font-family:var(--mono);font-size:28px;font-weight:700;color:var(--teal);font-variant-numeric:tabular-nums" id="sHDG">---</span>
       <span style="font-family:var(--cond);font-size:11px;color:var(--muted);letter-spacing:0.1em">HDG&deg;</span>
@@ -135,7 +141,12 @@
       <button class="map-setup-done" id="mapSetupDone" onclick="leaveMapPlacement()">BACK</button>
     </div>
     <button class="map-btn" id="mapBtn" onclick="toggleMap()">MAP</button>
-    <button class="dev-btn" id="devBtn" onclick="toggleDevOverlay()">DEV</button>
+    <div class="chart-tools">
+      <button onclick="VIEW.locked=false;VIEW.scale=1;VIEW.ox=VIEW.oy=0;dirty=true">Fit</button>
+      <button class="expandMap" onclick="expandMap()">Expand</button>
+    </div>
+    <div class="tile-note" id="raceTiles"></div>
+
     <div class="wind-badge">
       <canvas id="cvWind" width="48" height="48"></canvas>
       <div class="wb-row"><span id="wbSpd">--kt</span><span id="wbDir">---&deg;</span></div>
@@ -318,6 +329,10 @@
 
 <!-- SENSOR PANEL — slides up above toolbar -->
 <div id="sensorPanel" style="display:none;flex-direction:column;background:var(--hull);border-top:1px solid var(--tealring);padding:10px 12px;gap:8px;flex-shrink:0">
+  <div class="sensor-title">Sensors <button onclick="openSensorsPanel()">Done</button></div>
+  <div id="fixStatus"></div>
+  <div id="compassStatus" role="status"></div>
+  <button class="mbtn sec" id="retryCompass" onclick="requestCompass()">Enable compass</button>
   <div style="display:flex;gap:6px;align-items:center;justify-content:space-between">
     <div style="display:flex;gap:6px">
       <div class="pill" id="sp_GPS"><div class="pdot"></div>GPS</div>
@@ -330,6 +345,7 @@
     <button class="mbtn sec" style="flex:1;padding:8px 6px" id="calBtn" onclick="calibrateIMU()">CALIBRATE IMU</button>
     <button class="mbtn sec" style="flex:1;padding:8px 6px" id="telemTogBtn" onclick="toggleTelem()">START LOG</button>
   </div>
+  <button class="mbtn sec" id="devBtn" onclick="toggleDevOverlay()">DEV</button>
   <div style="font-family:var(--mono);font-size:8px;color:var(--muted);text-align:center" id="imuCalStatus">IMU not calibrated</div>
 </div>
 <div class="toolbar">
@@ -617,9 +633,9 @@
 
   <script defer src="./src/generated/tactician-core.js"></script>
   <script defer src="./src/legacy/runtime-state.js"></script>
-  <script defer src="./src/legacy/app-1.js?v=helm-3"></script>
-  <script defer src="./src/legacy/app-2.js?v=helm-3"></script>
-  <script defer src="./src/legacy/app-3.js?v=helm-3"></script>
+  <script defer src="./src/legacy/app-1.js?v=helm-4"></script>
+  <script defer src="./src/legacy/app-2.js?v=helm-4"></script>
+  <script defer src="./src/legacy/app-3.js?v=helm-4"></script>
   <script defer src="./src/services/pwa.js"></script>
 </body>
 </html>

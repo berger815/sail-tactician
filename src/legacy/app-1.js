@@ -223,7 +223,7 @@ function setManualWind(){
 }
 function windAge(){
   if(!WIND.fetchedAt)return'';
-  const m=Math.round((Date.now()-WIND.fetchedAt)/60000);
+  const m=Math.round((Date.now()-(WIND.observedAt||WIND.fetchedAt))/60000);
   if(m<1)return'just now';if(m===1)return'1 min ago';return`${m} min ago`;
 }
 function isWindStale(){return Date.now()-(WIND.observedAt||WIND.fetchedAt||0)>300000;}
@@ -1755,6 +1755,7 @@ function renderRecorderPanel(){
 function setMode(m,preserveTransient=false,persist=true){
   if(!preserveTransient&&mapPlacement)cancelMapPlacement({restoreMode:false,silent:true});
   if(!preserveTransient&&COURSE_EDIT)discardCourseEdit({silent:true,restoreMode:false});
+  if(m!==appMode)expandMap(false);
   appMode=m;
   G('modeStart').classList.toggle('gone',m!=='start');
   G('modeRace').classList.toggle('gone',m!=='race');
@@ -1837,8 +1838,38 @@ async function toggleSensors(){if(sensorsOn)stopSensors();else await startSensor
 function openSensorsPanel(){
   // Toggle a small sensors panel instead of just toggling sensors
   const panel=G('sensorPanel');
-  if(panel.style.display==='flex'){panel.style.display='none';return;}
+  if(panel.style.display==='flex'){panel.style.display='none';panel.classList.remove('active');return;}
   panel.style.display='flex';
+  updateSensorPanel();
+}
+let compassState='off',compassSession=0;
+function hasHeading(){
+  return Number.isFinite(NAV.hdg)&&!!NAV.headingAt&&Date.now()-NAV.headingAt<=10000;
+}
+function displayBearing(){
+  return hasHeading()?NAV.hdg:liveFix()&&NAV.sog>0.5&&Number.isFinite(NAV.cog)?NAV.cog:null;
+}
+async function requestCompass(){
+  if(practicing)return;
+  if(!sensorsOn)return startSensors();
+  const session=++compassSession;
+  compassState='waiting';
+  dirty=true;
+  try{
+    if(!window.DeviceOrientationEvent){compassState='unavailable';return;}
+    const permission=typeof DeviceOrientationEvent.requestPermission==='function'
+      ?await DeviceOrientationEvent.requestPermission():'granted';
+    if(session!==compassSession||!sensorsOn)return;
+    if(permission!=='granted'){compassState='denied';return;}
+    listenOri();
+    setTimeout(()=>{
+      if(session===compassSession&&!hasHeading()&&compassState==='waiting'){
+        compassState='silent';dirty=true;
+      }
+    },4500);
+  }catch{
+    if(session===compassSession)compassState='unavailable';
+  }finally{dirty=true;}
 }
 async function startSensors(){
   if(practicing)return toast('Exit practice to use live sensors');
@@ -1847,7 +1878,8 @@ async function startSensors(){
   sensorsOn=true;
   G('btnSensors').classList.add('on');
   ['pGPS','pHDG'].forEach(p=>pill(p,'warn'));
-  if('geolocation'in navigator)gpsW=navigator.geolocation.watchPosition(onGPS,error=>{
+  requestCompass();
+  if('geolocation'in navigator)gpsW=navigator.geolocation.watchPosition(p=>{if(sensorsOn)onGPS(p);},error=>{
     pill('pGPS','warn');
     if(error.code===1){
       stopSensors();
@@ -1855,15 +1887,9 @@ async function startSensors(){
     }else toast('No GPS fix yet · check location signal');
   },{enableHighAccuracy:true,maximumAge:1000,timeout:15000});
   else pill('pGPS','warn');
-  if(window.DeviceOrientationEvent){
-    if(typeof DeviceOrientationEvent.requestPermission==='function'){
-      try{const r=await DeviceOrientationEvent.requestPermission();if(r==='granted'&&sensorsOn)listenOri();else pill('pHDG','warn');}
-      catch{pill('pHDG','warn');}
-    }else if(sensorsOn)listenOri();
-  }else pill('pHDG','warn');
-  if(sensorsOn)toast('Sensors on');
+  dirty=true;
 }
-function stopSensors(){if(gpsW!=null)navigator.geolocation.clearWatch(gpsW);gpsW=null;window.removeEventListener('deviceorientationabsolute',onOriA,true);window.removeEventListener('deviceorientation',onOriR,true);window.removeEventListener('devicemotion',onMotion,true);absOri=false;sensorsOn=false;NAV.gpsAt=null;NAV.gpsAcc=null;NAV.headingAt=null;dirty=true;G('btnSensors').classList.remove('on');['pGPS','pHDG'].forEach(p=>pill(p,''));kfH.reset();kfS.reset();kfLat.reset();kfLon.reset();_hdgBuf.length=0;imuAccBuf.length=0;toast('Sensors off');}
+function stopSensors(){compassSession++;compassState="off";NAV.hdg=null;NAV.cog=null;NAV.sog=0;NAV.pLat=NAV.pLon=NAV.pT=null;if(gpsW!=null)navigator.geolocation.clearWatch(gpsW);gpsW=null;window.removeEventListener('deviceorientationabsolute',onOriA,true);window.removeEventListener('deviceorientation',onOriR,true);window.removeEventListener('devicemotion',onMotion,true);absOri=false;sensorsOn=false;NAV.gpsAt=null;NAV.gpsAcc=null;NAV.headingAt=null;dirty=true;G('btnSensors').classList.remove('on');['pGPS','pHDG'].forEach(p=>pill(p,''));kfH.reset();kfS.reset();kfLat.reset();kfLon.reset();_hdgBuf.length=0;imuAccBuf.length=0;toast('Sensors off');}
 function listenOri(){
   window.addEventListener('deviceorientationabsolute',onOriA,true);
   window.addEventListener('deviceorientation',onOriR,true);
@@ -1904,19 +1930,23 @@ function calibrateIMU(){
 }
 function imuRoll(){if(!IMU_CAL.calibrated)return null;return(IMU_CUR.gamma??0)-IMU_CAL.gamma;}
 function imuPitch(){if(!IMU_CAL.calibrated)return null;return(IMU_CUR.beta??0)-IMU_CAL.beta;}
-function onOriA(e){if(e.alpha==null)return;absOri=true;
+function readCompass(e,absolute){
+  if(!sensorsOn)return;
   IMU_CUR.alpha=e.alpha;IMU_CUR.beta=e.beta;IMU_CUR.gamma=e.gamma;
-  NAV.hdg=kfH.update(smoothHdg((360-e.alpha+360)%360));NAV.headingAt=Date.now();pill('pHDG','ok');dirty=true;}
-function onOriR(e){
-  IMU_CUR.alpha=e.alpha;IMU_CUR.beta=e.beta;IMU_CUR.gamma=e.gamma;
-  // iOS Safari exposes the usable compass as webkitCompassHeading on the
-  // regular deviceorientation event. Do not ignore it just because an
-  // absolute-orientation event has fired; alpha often uses a different frame.
-  let r=null;
-  if(e.webkitCompassHeading!=null)r=e.webkitCompassHeading;
-  else if(absOri)return;
-  else if(e.absolute&&e.alpha!=null)r=(360-e.alpha+360)%360;
-  if(r!=null){NAV.hdg=kfH.update(smoothHdg(r));NAV.headingAt=Date.now();pill('pHDG','ok');dirty=true;}}
+  const ios=Number.isFinite(e.webkitCompassHeading);
+  if(ios&&(e.webkitCompassAccuracy<0||e.webkitCompassHeading<0)){
+    NAV.headingAt=null;compassState='calibrate';dirty=true;return;
+  }
+  if(!ios&&(!absolute||!Number.isFinite(e.alpha)))return;
+  if(!ios&&compassState==='ios'&&hasHeading())return;
+  const raw=normA(ios?e.webkitCompassHeading:360-e.alpha);
+  if(!hasHeading()){kfH.reset();_hdgBuf.length=0;}
+  compassState=ios?'ios':'absolute';
+  NAV.hdg=kfH.update(smoothHdg(raw));NAV.headingAt=Date.now();
+  pill('pHDG','ok');dirty=true;
+}
+function onOriA(e){readCompass(e,true);}
+function onOriR(e){readCompass(e,e.absolute===true);}
 function onGPS(p){
   const t=Date.now(),rawLat=p.coords.latitude,rawLon=p.coords.longitude;
   NAV.gpsAcc=p.coords.accuracy!=null?p.coords.accuracy:null;
@@ -2073,27 +2103,41 @@ function tile2ll(x,y,z){const n=2**z,lon=x/n*360-180,lr=Math.atan(Math.sinh(Math
 function getTile(z,x,y){
   const k=`${z}/${x}/${y}`;if(tileCache[k])return tileCache[k];
   const keys=Object.keys(tileCache);if(keys.length>=TILE_CACHE_MAX)keys.slice(0,keys.length-TILE_CACHE_MAX+1).forEach(old=>delete tileCache[old]);
-  const img=new Image();img.crossOrigin='anonymous';img.onload=()=>{if(tileCache[k])tileCache[k].ok=true;dirty=true;};img.onerror=()=>{if(tileCache[k])tileCache[k].err=true;};img.src=TILE.replace('{z}',z).replace('{x}',x).replace('{y}',y);return tileCache[k]={img,ok:false,err:false};
+  const img=new Image();img.onload=()=>{if(tileCache[k])tileCache[k].ok=true;dirty=true;};img.onerror=()=>{if(tileCache[k])tileCache[k].err=true;dirty=true;};img.src=TILE.replace('{z}',z).replace('{x}',x).replace('{y}',y);return tileCache[k]={img,ok:false,err:false};
 }
 
-function renderTiles(b,W,H){
-  if(!VIEW.map)return;
-  ctxT.save();ctxT.scale(devicePixelRatio,devicePixelRatio);ctxT.clearRect(0,0,W,H);
-  const z=Math.min(16,Math.max(7,Math.round(12+Math.log2(VIEW.scale))));
-  const cL=(b.n+b.s)/2,cO=(b.e+b.w)/2,ref=ll2tile(cL,cO,z);
-  // v08.33 TRUE-MAP: draw tiles through the same aspect-correct projection
-  // used by marks/routes/boat. The old tile renderer stretched lon and lat to
-  // fill the viewport independently, which made true bearings look wrong on
-  // screen even when the routing math was correct.
-  for(let tx=ref.x-5;tx<=ref.x+5;tx++){for(let ty=ref.y-5;ty<=ref.y+5;ty++){
-    const nw=tile2ll(tx,ty,z),se=tile2ll(tx+1,ty+1,z);
-    const pNW=proj(nw.lat,nw.lon,b,W,H),pSE=proj(se.lat,se.lon,b,W,H);
-    const t=getTile(z,tx,ty);
-    if(t.ok){ctxT.globalAlpha=0.48;ctxT.drawImage(t.img,pNW.x,pNW.y,pSE.x-pNW.x+1,pSE.y-pNW.y+1);ctxT.globalAlpha=1;}
-  }}
-  ctxT.restore();
+let lineOnly=true;
+const startView={scale:1,ox:0,oy:0};
+function expandMap(on=!document.body.classList.contains('map-full')){
+  document.body.classList.toggle('map-full',on);
+  document.querySelectorAll('.expandMap').forEach(el=>el.textContent=on?'Done':'Expand');
+  dirty=true;
 }
-function toggleMap(){VIEW.map=!VIEW.map;G('mapBtn').classList.toggle('on',VIEW.map);G('mapBtn').textContent=VIEW.map?'MAP ON':'MAP';dirty=true;}
+function paintTiles(ctx,b,W,H,view,note){
+  if(!VIEW.map||W<1||H<1){note.textContent='';return;}
+  const nw=unproj(0,0,b,W,H,view),se=unproj(W,H,b,W,H,view);
+  if(nw.lat>85||se.lat< -85||se.lon<=nw.lon){note.textContent='Course only';return;}
+  const z=Math.min(17,Math.max(0,Math.round(Math.log2(W*360/(256*(se.lon-nw.lon))))));
+  const lo=ll2tile(nw.lat,nw.lon,z),hi=ll2tile(se.lat,se.lon,z);
+  let ok=0,failed=0;
+  ctx.save();ctx.globalAlpha=.76;
+  for(let tx=lo.x;tx<=hi.x&&tx<lo.x+12;tx++)for(let ty=lo.y;ty<=hi.y&&ty<lo.y+12;ty++){
+    const t=getTile(z,(tx+2**z)%2**z,ty);
+    if(t.err){failed++;continue;}
+    if(!t.ok)continue;
+    const a=tile2ll(tx,ty,z),d=tile2ll(tx+1,ty+1,z);
+    const p=proj(a.lat,a.lon,b,W,H,view),q=proj(d.lat,d.lon,b,W,H,view);
+    ctx.drawImage(t.img,p.x,p.y,q.x-p.x+1,q.y-p.y+1);ok++;
+  }
+  ctx.restore();
+  note.textContent=ok?'© OpenStreetMap contributors':failed?'Map unavailable · course only':'Loading map…';
+}
+function renderTiles(b,W,H){
+  ctxT.save();ctxT.scale(devicePixelRatio,devicePixelRatio);ctxT.clearRect(0,0,W,H);
+  paintTiles(ctxT,b,W,H,VIEW,G('raceTiles'));ctxT.restore();
+}
+window.addEventListener('online',()=>{tileCache={};dirty=true;});
+function toggleMap(){VIEW.map=!VIEW.map;if(VIEW.map)tileCache={};G('mapBtn').classList.toggle('on',VIEW.map);G('mapBtn').textContent=VIEW.map?'MAP ON':'MAP';dirty=true;}
 function toggleDevOverlay(){VIEW.dev=!VIEW.dev;const b=G('devBtn');if(b){b.classList.toggle('on',VIEW.dev);b.textContent=VIEW.dev?'DEV ON':'DEV';}dirty=true;}
 
 // Touch
@@ -2274,7 +2318,7 @@ function autoFit(b){
   if(k===_lastBoundsKey)return;
   _lastBoundsKey=k;VIEW.scale=1;VIEW.ox=0;VIEW.oy=0;
 }
-function proj(lat,lon,b,W,H){
+function proj(lat,lon,b,W,H,view=VIEW){
   // v08.33 TRUE-MAP: aspect-correct equirectangular projection.
   // One uniform nm→px scale is used for both axes, so a true bearing drawn on
   // the map has the same visual angle as the boat heading glyph. The previous
@@ -2286,22 +2330,22 @@ function proj(lat,lon,b,W,H){
   const yNm=(lat-cLat)*60;
   const xSpan=Math.max(0.001,(b.e-b.w)*60*cosLat);
   const ySpan=Math.max(0.001,(b.n-b.s)*60);
-  const pxPerNm=Math.min(W/xSpan,H/ySpan)*VIEW.scale;
+  const pxPerNm=Math.min(W/xSpan,H/ySpan)*view.scale;
   return{
-    x:W/2 + VIEW.ox*W + xNm*pxPerNm,
-    y:H/2 + VIEW.oy*H - yNm*pxPerNm
+    x:W/2 + view.ox*W + xNm*pxPerNm,
+    y:H/2 + view.oy*H - yNm*pxPerNm
   };
 }
 
-function unproj(x,y,b,W,H){
+function unproj(x,y,b,W,H,view=VIEW){
   // Inverse of proj(): screen px → lat/lon using the same true-map scale.
   const cLat=(b.n+b.s)/2,cLon=(b.e+b.w)/2;
   const cosLat=Math.max(0.05,Math.cos(cLat*Math.PI/180));
   const xSpan=Math.max(0.001,(b.e-b.w)*60*cosLat);
   const ySpan=Math.max(0.001,(b.n-b.s)*60);
-  const pxPerNm=Math.min(W/xSpan,H/ySpan)*VIEW.scale;
-  const xNm=(x-(W/2+VIEW.ox*W))/pxPerNm;
-  const yNm=((H/2+VIEW.oy*H)-y)/pxPerNm;
+  const pxPerNm=Math.min(W/xSpan,H/ySpan)*view.scale;
+  const xNm=(x-(W/2+view.ox*W))/pxPerNm;
+  const yNm=((H/2+view.oy*H)-y)/pxPerNm;
   return{lat:cLat+yNm/60,lon:cLon+xNm/(60*cosLat)};
 }
 function mapTapAdd(lat,lon){
@@ -2360,6 +2404,21 @@ function updateSensorPanel(){
   if(NAV.gpsAt&&now-NAV.gpsAt>15000)pill('pGPS','warn');
   if(NAV.headingAt&&now-NAV.headingAt>10000)pill('pHDG','warn');
   if((WIND.observedAt||WIND.fetchedAt)&&now-(WIND.observedAt||WIND.fetchedAt)>300000)pill('pWND','warn');
+  const heading=hasHeading(),course=!heading&&displayBearing()!=null;
+  const status={off:'Enable sensors to check the compass.',waiting:'Waiting for compass…',
+    denied:'Compass permission denied. Allow motion and orientation in Safari, then retry.',
+    unavailable:'Compass unavailable here. Open this link in Safari and retry.',
+    silent:'No compass readings. Try Safari and allow motion and orientation.',
+    calibrate:'Compass accuracy unavailable. Move away from metal and retry.'};
+  if(sensorsOn)pill('pHDG',heading?'ok':'warn');
+  G('pHDG').lastChild.textContent=sensorsOn&&!heading?'HDG ?':'HDG';
+  G('sensorPanel').classList.toggle('active',G('sensorPanel').style.display==='flex');
+  G('fixStatus').textContent=liveFix()?'GPS ±'+Math.round(NAV.gpsAcc)+' m · '+NAV.sog.toFixed(1)+' kt':sensorsOn?'Waiting for accurate GPS':'GPS off';
+  G('compassStatus').textContent=heading?'Heading '+Math.round(NAV.hdg)%360+'° · '+(practicing?'Simulation':'Phone compass'):
+    (status[compassState]||'Compass reading expired. Move the phone or retry.')+
+    (course?' Showing GPS course (COG).':'');
+  G('retryCompass').hidden=heading||practicing;
+  G('retryCompass').textContent=sensorsOn?'Retry compass':'Enable sensors';
   // Keep sensor panel pills in sync
   ['GPS','HDG','WND'].forEach(k=>{
     const src=G('p'+k),dst=G('sp_'+k);
@@ -2373,7 +2432,7 @@ function updateSensorPanel(){
   }
   // Sensors on/off button
   const sb=G('sensOnBtn');
-  if(sb){sb.textContent=sensorsOn?'SENSORS OFF':'SENSORS ON';sb.className=sensorsOn?'mbtn amb':'mbtn sec';}
+  if(sb){sb.textContent=sensorsOn?'Stop sensors':'Start sensors';sb.hidden=!sensorsOn;sb.className=sensorsOn?'mbtn amb':'mbtn sec';}
   // Telem log button
   const tb=G('telemTogBtn');
   if(tb){
@@ -2388,8 +2447,8 @@ setInterval(()=>{if(!document.hidden)dirty=true;},1000);
 function renderFrame(){
   updateStartUI();
   updateRaceUI();
-  const compass=NAV.headingAt&&Date.now()-NAV.headingAt<=10000;
-  const bearing=compass?NAV.hdg:liveFix()&&NAV.sog>0.5?NAV.cog:null;
+  const compass=hasHeading();
+  const bearing=displayBearing();
   for(const id of ['rHDG','sHDG']){
     const field=G(id);
     field.textContent=bearing==null?'—':Math.round(bearing)%360+'°';
@@ -2398,7 +2457,7 @@ function renderFrame(){
   if(!compass)G('rTWA').textContent=G('sTWA').textContent='—';
   updateSensorPanel();
   if(appMode==='race')renderChart();
-  if(appMode==='start'){drawLineChart();drawShiftGraph();}
+  if(appMode==='start')drawLineChart();
   drawWindRose();
 }
 
@@ -2408,6 +2467,7 @@ function updateStartUI(){
   const m=liveFix()?startMetrics():null;
   G('setupGps').textContent=liveFix()?'GPS ready · ±'+Math.round(NAV.gpsAcc)+' m':sensorsOn?'Waiting for GPS · sensors':'Enable GPS';
   G('welcome').hidden=!!(CRS.pinA&&CRS.pinB)||RACE.on;
+  G('welcome').classList.toggle('located',!!liveFix());
   const action=G('nextAction');
   action.hidden=!G('welcome').hidden;
   const step=!CRS.pinA||!CRS.pinB?['Set start line','mCourse']:
@@ -2557,6 +2617,10 @@ function updateRaceUI(){
 }
 
 // ── LINE CHART (start mode mini chart) ───────────────────
+function positionDot(ctx,p){
+  ctx.fillStyle='#087af5';ctx.strokeStyle='white';ctx.lineWidth=3;
+  ctx.beginPath();ctx.arc(p.x,p.y,8,0,2*Math.PI);ctx.fill();ctx.stroke();
+}
 function drawLineChart(){
   const c=G('cvLC'),W=c.parentElement.clientWidth,H=c.parentElement.clientHeight||260;
   c.width=W*devicePixelRatio;c.height=H*devicePixelRatio;
@@ -2564,22 +2628,34 @@ function drawLineChart(){
   const x=c.getContext('2d');x.save();x.scale(devicePixelRatio,devicePixelRatio);
   x.clearRect(0,0,W,H);x.fillStyle='#050d18';x.fillRect(0,0,W,H);
   const hint=G('lcHint');
-  if(!CRS.pinA||!CRS.pinB){hint.style.display='block';x.restore();return;}
+  if(!CRS.pinA||!CRS.pinB){
+    G('startTiles').textContent='';
+    if(liveFix()){
+      const b={n:NAV.lat+.004,s:NAV.lat-.004,w:NAV.lon-.005,e:NAV.lon+.005};
+      paintTiles(x,b,W,H,startView,G('startTiles'));
+      positionDot(x,{x:W/2,y:H/2});
+    }
+    x.restore();return;
+  }
   hint.style.display='none';
 
   const target=startTargetPoint();
   const m=liveFix()?startMetrics():previewPlan()?{target,post:startPostInstructionFromTarget(target)}:null;
   const pts=[CRS.pinA,CRS.pinB];
-  if(m?.post)pts.push(...m.post.path);
+  if(!lineOnly&&m?.post)pts.push(...m.post.path);
   if(m&&m.target)pts.push(m.target);
-  if(NAV.lat!=null)pts.push({lat:NAV.lat,lon:NAV.lon});
-  if(CRS.wpts[0])pts.push(CRS.wpts[0]);
+  if(liveFix())pts.push({lat:NAV.lat,lon:NAV.lon});
+  if(!lineOnly)pts.push(...CRS.wpts,CRS.finA||CRS.pinA,CRS.finB||CRS.pinB);
   let sLat=Infinity,nLat=-Infinity,wLon=Infinity,eLon=-Infinity;
   pts.forEach(p=>{sLat=Math.min(sLat,p.lat);nLat=Math.max(nLat,p.lat);wLon=Math.min(wLon,p.lon);eLon=Math.max(eLon,p.lon);});
-  const padLa=Math.max((nLat-sLat)*0.45,0.0035),padLo=Math.max((eLon-wLon)*0.45,0.0045);
-  const b={s:sLat-padLa,n:nLat+padLa,w:wLon-padLo,e:eLon+padLo};
-  const pp=(lat,lon)=>proj(lat,lon,b,W,H);
-
+  const padLa=Math.max((nLat-sLat)*0.3,0.0005),padLo=Math.max((eLon-wLon)*0.3,0.0006);
+  // Reserve enough room for controls even on the shortest phone layout.
+  const topPadding=(nLat-sLat+2*padLa)*48/Math.max(100,H-48);
+  const b={s:sLat-padLa,n:nLat+padLa+topPadding,w:wLon-padLo,e:eLon+padLo};
+  const pp=(lat,lon)=>proj(lat,lon,b,W,H,startView);
+  G('startBase').textContent=VIEW.map?'Map on':'Map off';
+  G('startFit').textContent=lineOnly?'Full course':'Start line';
+  paintTiles(x,b,W,H,startView,G('startTiles'));
   // faint grid / true north
   x.strokeStyle='rgba(0,212,170,0.06)';x.lineWidth=1;
   for(let gx=0;gx<W;gx+=38){x.beginPath();x.moveTo(gx,0);x.lineTo(gx,H);x.stroke();}
@@ -2604,15 +2680,23 @@ function drawLineChart(){
   buoy(A,'A');buoy(B,'B');
 
   // target start point
-  if(m&&m.target){
-    const st=pp(m.target.lat,m.target.lon);
+  if(target){
+    const st=pp(target.lat,target.lon);
     x.strokeStyle='rgba(61,220,132,0.95)';x.lineWidth=3;x.beginPath();x.arc(st.x,st.y,15,0,2*Math.PI);x.stroke();
     x.fillStyle='#3ddc84';x.beginPath();x.arc(st.x,st.y,5,0,2*Math.PI);x.fill();
     x.fillStyle='rgba(61,220,132,0.95)';x.font='bold 10px var(--mono)';x.textAlign='center';x.textBaseline='bottom';x.fillText('START',st.x,st.y-18);
   }
 
   // first mark and post-start heading/path
-  if(CRS.wpts[0]){
+  if(!lineOnly){
+    for(const w of CRS.wpts.slice(1))buoy(pp(w.lat,w.lon),w.label,'#00d4aa');
+    if(CRS.finA&&CRS.finB){
+      const a=pp(CRS.finA.lat,CRS.finA.lon),b=pp(CRS.finB.lat,CRS.finB.lon);
+      x.strokeStyle='#4a9eff';x.lineWidth=3;x.beginPath();x.moveTo(a.x,a.y);x.lineTo(b.x,b.y);x.stroke();
+      buoy(a,'F','#4a9eff');buoy(b,'F','#4a9eff');
+    }
+  }
+  if(!lineOnly&&CRS.wpts[0]){
     const mk=pp(CRS.wpts[0].lat,CRS.wpts[0].lon);buoy(mk,CRS.wpts[0].label||'1','#00d4aa');
     if(m&&m.target){
       const st=pp(m.target.lat,m.target.lon);
@@ -2625,18 +2709,20 @@ function drawLineChart(){
   }
 
   // boat to target line and boat glyph
+  if(liveFix()&&!m)positionDot(x,pp(NAV.lat,NAV.lon));
   if(m&&liveFix()){
     const bp=pp(NAV.lat,NAV.lon),st=pp(m.target.lat,m.target.lon);
     x.strokeStyle=m.burn<0?'rgba(232,64,64,0.8)':m.burn<12?'rgba(245,166,35,0.8)':'rgba(0,212,170,0.75)';
     x.lineWidth=3;x.setLineDash([5,5]);x.beginPath();x.moveTo(bp.x,bp.y);x.lineTo(st.x,st.y);x.stroke();x.setLineDash([]);
     // heading vector
-    const hdg=NAV.hdg??NAV.cog;
+    const hdg=displayBearing();
     if(Number.isFinite(hdg)){
       const r=hdg*Math.PI/180, len=42;
       x.strokeStyle='rgba(0,212,170,0.95)';x.lineWidth=2;x.beginPath();x.moveTo(bp.x,bp.y);x.lineTo(bp.x+Math.sin(r)*len,bp.y-Math.cos(r)*len);x.stroke();
     }
     // boat
-    x.save();x.translate(bp.x,bp.y);x.rotate(((NAV.hdg??NAV.cog??0)*Math.PI/180));
+    if(hdg==null){positionDot(x,bp);x.restore();return;}
+    x.save();x.translate(bp.x,bp.y);x.rotate(hdg*Math.PI/180);
     x.shadowColor='#00d4aa';x.shadowBlur=12;x.fillStyle='#00d4aa';
     x.beginPath();x.moveTo(0,-15);x.quadraticCurveTo(7,0,5,12);x.lineTo(0,9);x.lineTo(-5,12);x.quadraticCurveTo(-7,0,0,-15);x.closePath();x.fill();
     x.shadowBlur=0;x.fillStyle='white';x.beginPath();x.arc(0,-2,2,0,2*Math.PI);x.fill();x.restore();
@@ -2823,7 +2909,7 @@ function renderChartCore(){
     ctxM.textAlign='left';ctxM.textBaseline='bottom';ctxM.fillText('FINISH',Math.min(fpa.x,fpb.x),Math.min(fpa.y,fpb.y)-3);
   }
   // Boat
-  if(NAV.lat){const bp=pp(NAV.lat,NAV.lon);drawBoat(bp.x,bp.y,(NAV.hdg??NAV.cog??0)*Math.PI/180);}
+  if(liveFix()){const bp=pp(NAV.lat,NAV.lon),dir=displayBearing();if(dir==null)positionDot(ctxM,bp);else drawBoat(bp.x,bp.y,dir*Math.PI/180);}
   if(VIEW.dev)drawDevOverlay(b,W,H,pp);
   // N + scale
   ctxM.fillStyle='rgba(0,212,170,0.4)';ctxM.font='bold 10px var(--mono)';

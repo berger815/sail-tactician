@@ -472,3 +472,55 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 #routeSource{font:700 11px var(--mono);color:#c7dfef;text-align:center;letter-spacing:.04em}
 #cancelClock[hidden]{display:none}
 #mReset p{font:15px/1.45 system-ui;color:#cadeea;margin-bottom:16px}
+
+/* Phone testing view */
+#cvLC{position:absolute;inset:0}
+.line-chart{overflow:hidden;min-height:180px}
+.line-chart:has(#welcome:not([hidden])) .chart-tools,.line-chart:has(#welcome:not([hidden])) .tile-note{display:none}
+.chart-tools{position:absolute;z-index:11;top:6px;left:30px;display:flex;gap:5px}
+.chart-wrap .chart-tools{left:68px}
+.chart-tools button,.sensor-title button,#mapBtn{background:#051323eb;color:#dcf6ff;border:1px solid #476578;border-radius:7px;min-height:40px;padding:0 10px;font:600 13px system-ui}
+#mapBtn{font-size:10px;padding:0 5px;width:55px}
+.tile-note{position:absolute;bottom:0;right:0;z-index:5;color:#f1f6ff;background:#07131fde;pointer-events:none;font:10px system-ui;padding:2px 5px}
+.tile-note:empty{display:none}
+.leg-chip,.xte-chip{bottom:19px}
+#sensorPanel{position:fixed;z-index:60;inset:auto 6px calc(56px + var(--safe-bottom));max-height:70dvh;overflow:auto;border:1px solid #315466;border-radius:14px;box-shadow:0 -10px 40px #0009;font:14px/1.4 system-ui;color:#d6e8f1}
+.sensor-title{display:flex;align-items:center;justify-content:space-between;font-weight:700;font-size:18px}
+#compassStatus{color:#ffc668}
+#sensorPanel button{font-size:13px!important}
+#sensorPanel [hidden]{display:none}
+#imuCalStatus{font-size:12px!important}
+#modeStart .wind-row{display:flex;padding:5px 12px;justify-content:space-between}
+.wr-graph,.wr-lbl,.wtl,.wtn{display:none}
+.wr-main{flex-direction:row;gap:9px}
+.wr-main:before{content:'Wind';color:#acc4d4;font:13px system-ui}
+.wr-dir,.wr-spd{font-size:16px}
+.wr-age,.wtv{font-size:11px}
+.live-row span:nth-child(1){font-size:22px!important}
+.live-row span:nth-child(2),.tsl,.cts-sub,.tbtn-lbl{color:#b9d2df!important;font-size:11px!important}
+#modeStart .cts-pair{min-height:0}
+#modeStart .cts-cell{gap:2px;padding:6px}
+#modeStart .cts-hdg{font-size:26px}
+#modeStart .cts-tack{border:0;padding:0;font-size:11px}
+.cts-spd{font-size:10px}
+#modeStart .tsv{font-size:clamp(21px,6vw,28px)}
+#modeStart .tss{display:none}
+#modeStart .ts{padding:6px 0}
+#modeStart:has(#welcome:not([hidden]))>:not(.line-chart){display:none}
+.map-full #modeStart>:not(.line-chart),.map-full #modeRace>:not(.chart-wrap){display:none!important}
+.map-full #modeStart .line-chart,.map-full #chartWrap{flex:1}
+.map-placement-active .chart-tools,.map-placement-active .tile-note{display:none}
+#pHDG{cursor:pointer}
+#modeRace .wind-badge{padding:5px}
+#modeRace #cvWind,#modeRace .wb-trend{display:none}
+#modeRace .model-panel{max-height:105px}
+@media(max-width:360px){.chart-tools button{padding:0 6px}.live-row span:nth-child(1){font-size:18px!important}.tbtn-lbl{font-size:9px!important}}
+#welcome.located:not([hidden]){inset:auto 10px 24px;padding:8px;gap:5px;border-radius:12px;background:#07131fe8}
+#welcome.located :is(div,strong,p),#welcome.located button:last-child{display:none}
+#welcome.located button{min-height:44px}
+.line-chart:has(#welcome.located:not([hidden])) .tile-note{display:block}
+body:has(#sensorPanel.active) .toast{bottom:auto;top:80px}
+.map-full .chart-tools{z-index:15}
+
+#sensorPanel #devBtn{display:none}
+#pHDG{padding:5px 9px;font-size:11px}
