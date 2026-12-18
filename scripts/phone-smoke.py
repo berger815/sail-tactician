@@ -39,6 +39,9 @@ with sync_playwright() as pw:
         Object.assign(VIEW,{scale:12,ox:3,oy:-5,locked:true});
         NAV.headingAt-=15000;NAV.cog=92;NAV.sog=4;renderFrame()""")
     assert js("G('sHDG').textContent==='92°' && G('sHDG').nextElementSibling.textContent==='COG'")
+    # Check the course overlay independently of cross-origin map pixels.
+    click("#startBase")
+    page.wait_for_function("!VIEW.map && !G('startTiles').textContent")
     assert js("G('cvLC').clientHeight>250 && G('cvLC').getContext('2d').getImageData(0,0,G('cvLC').width,G('cvLC').height).data.some((v,i)=>i%4===0 && v>230)")
     click('#startFit')
     click('.line-chart .expandMap')

@@ -1,0 +1,8 @@
+{
+  "name": "tactician-race-day",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "build": { "command": "node scripts/build-worker.mjs" },
+  "assets": { "directory": "./dist/worker" }
+}
